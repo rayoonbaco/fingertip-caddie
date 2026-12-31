@@ -1,0 +1,381 @@
+--- a/dist/assistance.mjs
++++ b/dist/assistance.mjs
+@@ -1,7 +1,7 @@
+ // Adapters for the existing evidence-only coaching engine and recovery guidance.
+ // No state writes, new GPS requests, advice overrides, or network calls.
+ import {buildReport,roundChoices,reportMarkup} from './coaching.mjs';
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import {setupContent} from './human22.mjs';
+ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const mode=s=>s.mode==='example'?'practice':s.mode==='restricted'?'distance':'recreational';
+--- a/dist/decision.mjs
++++ b/dist/decision.mjs
+@@ -1,8 +1,8 @@
+-import * as E from './engine.mjs';
+-import {windForGrid} from './wind-state.mjs?v=field-10';
+-import * as S from './strategy17.mjs?v=field-10';
++import * as E from './engine.mjs?v=field-11';
++import {windForGrid} from './wind-state.mjs?v=field-11';
++import * as S from './strategy17.mjs?v=field-11';
+ import * as G from './grid.mjs';
+-import {bearing, norm} from './round.mjs';
++import {bearing, norm} from './round.mjs?v=field-11';
+ export function plausibleWinds(ball,pin,now=Date.now()){const heading=bearing(ball.p,pin);return [0,1,2,3,4].map((i)=>({mph:i?8:0,from:i?norm(heading+90*(i-1)):0,reportedAt:now,source:'Sensitivity scenario'}));}
+ export const balanced=p=>p?.status==='ready'?p.options?.find(o=>o.role==='Balanced'):null;
+ export function stableSelection(plans,{aimM=12}={}){let a=balanced(plans[0]);return !!a&&plans.every(p=>{const b=balanced(p);return !!b&&a.choice.club===b.choice.club&&E.dist(a.point,b.point)<=aimM;});}
+--- a/dist/engine.mjs
++++ b/dist/engine.mjs
+@@ -109,7 +109,7 @@
+ export function startShot(course,{holeId,ball,club,aim,full,confirmedAim=false,now=Date.now()}){if(!course.hole(holeId)||!markedBall(course,ball,now)||!CLUBS.includes(club))throw Error('Mark the ball and choose the club first.');if(aim&&(!course.contains(aim)||dist(ball.p,aim)<1))throw Error('Invalid intended aim.');return{id:crypto.randomUUID(),holeId:Number(holeId),start:structuredClone(ball),club,aim:aim?[...aim]:null,confirmedAim:!!aim&&confirmedAim===true,full:full===true,started:now}}
+ export function finishShot(course,pending,end,now=Date.now()){if(!pending||!course.hole(pending.holeId)||!freshBall(course,end,now)||!course.contains(pending.start.p)||end.stamp<pending.start.stamp||now<pending.started)throw Error('No valid later resting-ball position.');if(pending.start.kind!==end.kind)throw Error('Practice and GPS records cannot be mixed.');let m=metrics(course,pending.start.p,end.p),a=pending.aim,s=pending.start.p,side=null;if(a&&dist(s,a)>1){let d=dist(s,a);side=((end.p[0]-s[0])*(a[1]-s[1])-(end.p[1]-s[1])*(a[0]-s[0]))/d*YD;}
+  const uncertainty=pending.start.kind==='gps'?(pending.start.accuracy+end.accuracy)*YD:null;
+- return{...pending,end:{p:[...end.p],kind:end.kind,accuracy:end.kind==='gps'?end.accuracy:null,stamp:end.stamp},ended:now,totalYd:m.yards,elevationFt:m.feet,rightYd:side,uncertaintyYd:uncertainty,quality:pending.start.kind==='practice'?'practice':m.yards>2*uncertainty&&pending.full?'learning':'gps_observation'};
++ return{...pending,end:{p:[...end.p],kind:end.kind,accuracy:end.kind==='gps'?end.accuracy:null,stamp:end.stamp,...(end.rawGPS?{rawGPS:{...end.rawGPS}}:{})},ended:now,totalYd:m.yards,elevationFt:m.feet,rightYd:side,uncertaintyYd:uncertainty,quality:pending.start.kind==='practice'?'practice':m.yards>2*uncertainty&&pending.full?'learning':'gps_observation'};
+ }
+ export function summary(events){let result={};for(let e of events){if(e.quality!=='learning'||!CLUBS.includes(e.club)||!Number.isFinite(e.totalYd))continue;(result[e.club]??=[]).push(e)}const med=x=>{let a=x.slice().sort((a,b)=>a-b),n=a.length;if(!n)return null;return n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2};return Object.entries(result).map(([club,es])=>{let s=es.filter(e=>Number.isFinite(e.rightYd));return{club,count:es.length,medianTotalYd:es.length>=5?med(es.map(e=>e.totalYd)):null,medianRightYd:s.length>=5?med(s.map(e=>e.rightYd)):null,medianGpsRadiusYd:es.length>=5?med(es.map(e=>e.uncertaintyYd).filter(Number.isFinite)):null,medianAbsoluteDeviationYd:es.length>=5?(()=>{let m=med(es.map(e=>e.totalYd));return med(es.map(e=>Math.abs(e.totalYd-m)))})():null}})}
+ export function packet(course,{holeId,ball,result,lie,wind,bag,bagKind,events,now=Date.now()}){
+--- a/dist/essence.mjs
++++ b/dist/essence.mjs
+@@ -1,8 +1,8 @@
+ // Honest club-only guidance when the spatial planner cannot verify an aim line.
+ // No modeled finish, confirmed aim or hazard-clearance claim.
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import * as G from './grid.mjs';
+-import {playingYards} from './strategy17.mjs?v=field-10';
++import {playingYards} from './strategy17.mjs?v=field-11';
+ import {activeWind} from './wind-state.mjs';
+ export function clubOnly(course,s,plan){
+  if(!s.ball||!E.markedBall(course,s.ball)||s.mode==='restricted'||!['uncertain_decision','unsupported_position','unsupported_lie','insufficient_coverage','confirm_position','confirm_lie','needs_wind'].includes(plan?.status))return null;
+--- a/dist/grid.mjs
++++ b/dist/grid.mjs
+@@ -1,5 +1,5 @@
+ // Mission 12: compiled decision geography, not a calibrated score/flight predictor.
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import {containsPolygon} from './tactile-engine.mjs';
+ export const F={UNKNOWN:1,OUTSIDE:2,WATER:4,SAND:8,RAISED:16,GREEN:32,OTHER_GREEN:64,TEE:128};
+ export const ids=Array.from({length:18},(_,i)=>i+1), step=4, bag=E.EXAMPLE;
+--- a/dist/human22.mjs
++++ b/dist/human22.mjs
+@@ -1,5 +1,5 @@
+ // Presentation-only helpers; no inferred swing faults, no invented flight or hazard clearance.
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import * as G from './grid.mjs';
+ export function riskLabel(r){
+  if(!Number.isFinite(r))return 'Risk unknown';
+--- a/dist/immersion.mjs
++++ b/dist/immersion.mjs
+@@ -1,11 +1,12 @@
+-import {summarize,reportHTML,reportPDF,exampleReport} from './round-report.mjs?v=field-10';
+-import {activeWind,windForGrid} from './wind-state.mjs?v=field-10';
+-import {windComponents} from './strategy17.mjs?v=field-10';
+-import {clubOnly,directAlternative} from './essence.mjs?v=field-10';
++import {summarize,reportHTML,reportPDF,exampleReport} from './round-report.mjs?v=field-11';
++import {activeWind,windForGrid} from './wind-state.mjs?v=field-11';
++import {windComponents} from './strategy17.mjs?v=field-11';
++import {clubOnly,directAlternative} from './essence.mjs?v=field-11';
+ import {acquireGPS} from './gps-acquisition.mjs';
+-import * as E from './engine.mjs';
++import {registration,registrationText,recordObservation} from './registration.mjs?v=field-11';
++import * as E from './engine.mjs?v=field-11';
+ import * as G from './grid.mjs';
+-import * as R from './round.mjs?v=field-10';
++import * as R from './round.mjs?v=field-11';
+ import {makePointRepository} from './point-data.mjs';
+ import {courseForecast,compassName} from './weather.mjs';
+ import {toRelative,toFrom} from './cockpit.mjs';
+@@ -19,7 +20,10 @@
+ let nearAcquiredAt=null,relief=null,dropPlayed=false,forecastAttempt=0,nav=null,gpsFailed=false;
+ let course,img,twin=null,s=null,view='eye',picking=false,pick=null,drop=false,near=null,dialog='',notice='',error='',plan=null,selected='Balanced',worker=null,epoch=0,calculating=false,busy=false,windDraft=null,forecast=null,transform=null,landscapeReady=false,graphicsError=false,modeSelected=false,reviewId=null, forecastPending=false, fieldTest=false, flying=false, reportKind='current', reportSaved=false,gpsCancel=null,scoreDraft=null,forecastState='';
+ const developerMode=new URLSearchParams(globalThis.location?.search||'').get('developer')==='1';
+-const RELEASE='C10 · 2026-12-31';
++const RELEASE='C11 · 2026-12-31';
++let viewHeading=null;
++function fixSample(coords,stamp){const b=E.fix(course,coords,stamp);return fieldTest?{...b,rawGPS:{latitude:coords.latitude,longitude:coords.longitude}}:b;}
++function saveRegistration(kind,note=''){const row=recordObservation(course,s,{kind,note,heading:kind==='landmark'&&view==='eye'?viewHeading:null});if(row)set({...s,registration:[...(s.registration||[]),row]});}
+ let previewing=false,gpsCheck='',gpsChecking=false,teeMismatch=null;
+ const PROFILE_KEY=R.KEY+'-profiles',ACTIVE_PROFILE=R.KEY+'-profile-active';
+ let profiles=[],profileId='legacy';try{const list=JSON.parse(localStorage.getItem(PROFILE_KEY)||'[]');if(Array.isArray(list))profiles=list.filter(x=>typeof x.name==='string'&&typeof x.id==='string'&&/^[a-f0-9-]{36}$/.test(x.id));const id=localStorage.getItem(ACTIVE_PROFILE);if(id==='guest'||profiles.some(x=>x.id===id))profileId=id}catch{}
+@@ -51,7 +55,7 @@
+ function persist(){if(!test()&&profileId!=='guest')try{localStorage.setItem(storageKey(),JSON.stringify(s))}catch{notice='Storage unavailable. Export your journal before closing.'}}
+ function set(x){s=x;persist()}
+ function resetPlan(){epoch++;if(calculating&&worker){worker.terminate();worker=null;}plan=null;calculating=false}
+-function request(){resetPlan();if(!s.ball||s.pending||scored()||s.mode==='restricted')return;if(!test()&&s.lie==='Unknown'&&nearGreen()){plan={status:'needs_lie',options:[]};return}if(s.lie==='Green'){plan={status:'green',options:[]};return}if(s.lieConfirmed&&G.classifier(course,s.hole)(s.ball.p)&G.F.GREEN){plan={status:'unsupported_position',options:[]};return}const id=++epoch;calculating=true;try{worker??=new Worker(new URL('./worker.mjs?v=field-10',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id!==id||id!==epoch)return;calculating=false;if(data.error){error=data.error;plan=null}else plan=data.plan;render();};worker.onerror=()=>{if(id!==epoch)return;calculating=false;error='Could not calculate a recommendation. Record your actual club instead.';render()};worker.postMessage({id,state:{hole:s.hole,mode:s.mode,ball:s.ball,lie:s.lie,wind:activeWind(s),windDisabled:!!s.windDisabled,bag:s.bag,events:R.learningRecords(s)}})}catch(e){calculating=false;error='Recommendation worker unavailable.'}}
++function request(){resetPlan();if(!s.ball||s.pending||scored()||s.mode==='restricted')return;if(!test()&&s.lie==='Unknown'&&nearGreen()){plan={status:'needs_lie',options:[]};return}if(s.lie==='Green'){plan={status:'green',options:[]};return}if(s.lieConfirmed&&G.classifier(course,s.hole)(s.ball.p)&G.F.GREEN){plan={status:'unsupported_position',options:[]};return}const id=++epoch;calculating=true;try{worker??=new Worker(new URL('./worker.mjs?v=field-11',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id!==id||id!==epoch)return;calculating=false;if(data.error){error=data.error;plan=null}else plan=data.plan;render();};worker.onerror=()=>{if(id!==epoch)return;calculating=false;error='Could not calculate a recommendation. Record your actual club instead.';render()};worker.postMessage({id,state:{hole:s.hole,mode:s.mode,ball:s.ball,lie:s.lie,wind:activeWind(s),windDisabled:!!s.windDisabled,bag:s.bag,events:R.learningRecords(s)}})}catch(e){calculating=false;error='Recommendation worker unavailable.'}}
+ function syncLie(previous){if(!s.ball)return;const flag=G.classifier(course,s.hole)(s.ball.p);if(!G.bad(flag)&&flag&G.F.TEE)s={...s,lie:'Tee'};else if(!G.bad(flag)&&flag&G.F.SAND)s={...s,lie:'Sand'};else if(previous&&previous!=='Unknown'&&previous!=='Green'&&!G.bad(flag))s={...s,lie:previous};persist()}
+ async function autoWind(){if(typeof document.hidden==='boolean'&&document.hidden||test()||s.windDisabled||forecastPending||s.pending||s.wind&&windLabel()!=='Set wind'||!modeSelected||now()-forecastAttempt<60000)return;forecastAttempt=now();const id=s.id, priorWind=s.wind;forecastPending=true;forecastState='Checking forecast';try{const r=await courseForecast(course.meta);if(s.id===id&&s.wind===priorWind&&!s.windDisabled&&!s.pending&&dialog!=='wind'&&dialog!=='bag'){if(r.wind){set({...s,wind:r.wind});forecastState='';if(s.ball)request();}else forecastState='Unavailable';render()}}catch{if(s.id===id&&s.wind===priorWind&&!s.windDisabled){forecastState='Unavailable';if(!dialog)render()}}finally{forecastPending=false;if(!dialog&&s.id===id)render()}}
+ function markBall(ball,short=false,green=false,confirmedHole=false){gpsFailed=false;
+@@ -60,7 +64,7 @@
+    const tees=course.meta.holes.map(h=>({id:h.id,d:E.dist(ball.p,h.views?.[0]?.point||h.line[0])})).sort((a,b)=>a.d-b.d);
+    if(tees[0].id!==s.hole&&tees[0].d<=25&&tees.find(x=>x.id===s.hole).d>80){teeMismatch={ball,id:tees[0].id};busy=false;dialog='tee-mismatch';render();return}
+  }
+- const initial=!s.ball&&!s.pending&&!drop;const previous=!s.pending&&!drop&&s.ball&&E.dist(s.ball.p,ball.p)<=Math.max(5,(s.ball.accuracy||0)+(ball.accuracy||0))?s.lie:null;const r=R.mark(course,s,ball,{short,drop,acquiredAt:nearAcquiredAt,relief,played:dropPlayed});if(r.status==='near'){near=ball;nearAcquiredAt=now();dialog='near';busy=false;render();return}set({...r.state,lieConfirmed:false});syncLie(previous);if(initial&&!test()&&s.lie==='Tee')set({...s,lie:'Unknown'});if(green)set({...s,lie:'Green',lieConfirmed:true});notice=r.status==='saved'?(test()?'Test shot saved · ':'Shot saved · ')+Math.round(s.last.totalYd)+' yd':r.status==='drop'?'Drop marked; previous shot not treated as a landing.':'Ball marked';error='';near=null;nearAcquiredAt=null;relief=null;dropPlayed=false;drop=false;dialog='';picking=false;pick=null;view='eye';selected='Balanced';busy=false;request();render()}
++ const initial=!s.ball&&!s.pending&&!drop;const previous=!s.pending&&!drop&&s.ball&&E.dist(s.ball.p,ball.p)<=Math.max(5,(s.ball.accuracy||0)+(ball.accuracy||0))?s.lie:null;const confirmedPrevious=!!previous&&s.lieConfirmed;const r=R.mark(course,s,ball,{short,drop,acquiredAt:nearAcquiredAt,relief,played:dropPlayed});if(r.status==='near'){near=ball;nearAcquiredAt=now();dialog='near';busy=false;render();return}set({...r.state,lieConfirmed:false});syncLie(previous);if(!test()){const reg=registration(course,s.hole,s.ball);if(confirmedPrevious)set({...s,lie:previous,lieConfirmed:true});else if(reg?.boundary.length||initial&&s.lie==='Tee')set({...s,lie:'Unknown',lieConfirmed:false})}if(green){set({...s,lie:'Green',lieConfirmed:true});saveRegistration('lie')}notice=r.status==='saved'?(test()?'Test shot saved · ':'Shot saved · ')+Math.round(s.last.totalYd)+' yd':r.status==='drop'?'Drop marked; previous shot not treated as a landing.':'Ball marked';error='';near=null;nearAcquiredAt=null;relief=null;dropPlayed=false;drop=false;dialog='';picking=false;pick=null;view='eye';viewHeading=null;selected='Balanced';busy=false;request();render()}
+ function fail(e){error=e?.message||String(e);busy=false;if(/permission denied|location unavailable/i.test(error))dialog='gps-help';render()}
+ function checkGPS(){
+  if(test()||busy||s.setupDone)return;
+@@ -69,13 +73,14 @@
+  gpsChecking=true;busy=true;render();
+  gpsCancel=acquireGPS(navigator.geolocation,(c,t)=>{
+   if(!c||![c.latitude,c.longitude,c.accuracy,t].every(Number.isFinite)||c.accuracy<=0||c.accuracy>15||t>now()+2000||now()-t>30000)throw Error('Need a fresh GPS fix with reported accuracy of 15 m or better.');
+-  return {accuracy:c.accuracy,stamp:t};
+- }, b=>{busy=false;gpsChecking=false;gpsCheck='GPS ready · ±'+Math.round(b.accuracy)+' m. No shot recorded.';notice='';render()},
++  let onMap=false,onCourse=false;try{const b=E.fix(course,c,t);onMap=true;onCourse=course.inside(b.p)}catch{}
++  return {accuracy:c.accuracy,stamp:t,onMap,onCourse};
++ }, b=>{busy=false;gpsChecking=false;gpsCheck='Location allowed · ±'+Math.round(b.accuracy)+' m. '+(b.onCourse?'On mapped course.':b.onMap?'Near mapped course; verify your ball location onsite.':'Outside mapped course; Explore works anywhere.')+' No shot recorded.';notice='';render()},
+  e=>{gpsChecking=false;gpsCheck='GPS not ready. Try again outdoors.';fail(e)},
+  m=>{gpsCheck=m;render()});
+ }
+ function startPick(){view='overview';picking=true;pick=null;notice='';error='';render()}
+-function mark(){nav=null;gpsFailed=false;near=null;nearAcquiredAt=null;if(!modeSelected||!s.setupDone||s.ended||busy||scored()||flying)return;notice='';error='';if(test()){if(!s.ball&&!drop){markBall(E.practice(course,tee()));return}startPick();return}if(!navigator.geolocation){fail(Error('Location unavailable. Open in Safari and allow precise location.'));return}busy=true;render();gpsCancel=acquireGPS(navigator.geolocation,(coords,stamp)=>E.fix(course,coords,stamp),ball=>{try{markBall(ball)}catch(e){drop=false;relief=null;dropPlayed=false;fail(e)}},e=>{drop=false;relief=null;dropPlayed=false;gpsFailed=true;fail(e)},message=>{notice=message;render()})}
++function mark(){nav=null;gpsFailed=false;near=null;nearAcquiredAt=null;if(!modeSelected||!s.setupDone||s.ended||busy||scored()||flying)return;notice='';error='';if(test()){if(!s.ball&&!drop){markBall(E.practice(course,tee()));return}startPick();return}if(!navigator.geolocation){fail(Error('Location unavailable. Open in Safari and allow precise location.'));return}busy=true;render();gpsCancel=acquireGPS(navigator.geolocation,fixSample,ball=>{try{markBall(ball)}catch(e){drop=false;relief=null;dropPlayed=false;fail(e)}},e=>{drop=false;relief=null;dropPlayed=false;gpsFailed=true;fail(e)},message=>{notice=message;render()})}
+ function arm(club,o,full=true){if(o&&plan?.conditions==='reported'&&windLabel()==='Set wind'){request();render();return;}set(R.arm(course,s,club,o,now(),full));dialog='';notice='';error='';view='eye';resetPlan();render()}
+ function newMode(mode){previewing=false;gpsCheck='';gpsChecking=false;if(s.pending)throw Error('Resolve the open shot first.');resetPlan();picking=false;pick=null;drop=false;near=null;dialog='';notice='';error='';view='eye';modeSelected=true;reviewId=null;reportKind='current';reportSaved=false;fieldTest=mode==='field';nav=null;gpsFailed=false;try{if(profileId!=='guest')localStorage.setItem(R.KEY+'-active-mode',mode)}catch{};if(mode==='example'){s={...R.start('example'),setupDone:false,hole:1,wind:{mph:0,from:0,reportedAt:now(),source:'Test calm'}}}else{let previous=null;try{previous=profileId==='guest'?null:JSON.parse(localStorage.getItem(storageKey())||'null')}catch{};if(R.validate(previous)&&previous.mode!=='example'){s=previous.pending||previous.ended?previous:{...previous,bag:sharedBag()||previous.bag,ball:null,lie:'Unknown',undo:null};persist();notice='Resumed your saved round';if(s.ball&&!s.pending)request()}else set({...R.start('advice',sharedBag()||E.EXAMPLE),fieldTest,setupDone:false})}render();autoWind()}
+ 
+@@ -86,11 +91,11 @@
+    const x=by(role), fallback=role==='Balanced'&&limited;
+    const label=role+' · '+(x?x.choice.club+(plan.options.filter(y=>y.choice.club===x.choice.club).length>1?' · '+Math.round(x.remainingYd)+' yd left':''):fallback?limited.club:'Not verified');
+    return btn(label,x?'role:'+role:fallback?'limited-selected':'unavailable:'+role,(x&&x.role===o?.role||fallback?'selected':'')+' strategy-option',!x);
+- }).join('')+'</div><p class="muted strategy-note">'+(limited?'Club estimate only; mapped aim not verified.':roles.some(r=>!by(r))?'Unavailable options did not meet the modeled risk or GPS checks.':'Choose the landing strategy that fits your game.')+'</p>';
++ }).join('')+'</div><p class="muted strategy-note">'+(limited?'Distance-based club; no verified aim. Refresh GPS if the location looks wrong.':roles.some(r=>!by(r))?'Only verified strategies are selectable. Check the actual opening or refresh your mark.':'Choose the landing strategy that fits your game.')+'</p>';
+ }
+ function render(){if(!course||!s)return;const h=hole(),o=opt(),remaining=s.ball?distYd(s.ball.p,h.green_point):modeSelected&&!test()?'—':distYd(tee(),h.green_point),status=!modeSelected?'Course preview':test()?'TEST · simulated':s.mode==='restricted'?'Distance & score only':fieldTest?'VIRTUAL WALK'+(s.ball?' ±'+Math.round(s.ball.accuracy)+' m':''):s.ball?'LIVE GPS ±'+Math.round(s.ball.accuracy)+' m':'LIVE GPS · not marked';
+  $('top').innerHTML='<div class="topline"><div class="left"><select id="hole" aria-label="Choose hole" '+((!modeSelected&&!previewing)||s.pending||busy||picking||flying?'disabled':'')+'>'+course.meta.holes.map(h=>'<option value="'+h.id+'" '+(h.id===s.hole?'selected':'')+'>Hole '+h.id+'</option>').join('')+'</select><div class="stamp"><strong>'+remaining+' yd</strong><small>'+esc(status.replace('LIVE GPS · not marked','LIVE GPS').replace('TEST · simulated','HOME TEST'))+' · Green center · '+(h.id===10?'Par 4/5':'Map par '+h.par)+' · '+RELEASE.split(' · ')[0]+'</small></div></div>'+(modeSelected?'<div class="roundwidgets">'+widget('Journal','','journal',busy||picking||flying)+widget('Home','','home',busy||picking||flying||!!s.pending)+'</div>':previewing?'<div class="roundwidgets">'+widget('Home','','preview-exit',flying)+'</div>':'')+'</div>'+(modeSelected?'<div class="toolstrip" aria-label="Shot tools">'+widget('Wind',windLabel()==='Set wind'?(forecastPending?'Checking…':'Unknown'):windLabel()+(s.wind&&!s.windDisabled&&s.wind.source==='Manual'?' (manual)':s.wind&&!s.windDisabled&&s.wind.source==='NWS hourly forecast'?' (forecast)':''),'wind',busy||picking||flying||!!s.pending)+widget('My Clubs','','bag',busy||picking||flying||!!s.pending)+widget('Flyover',flying?'Playing':'','fly',busy||picking||flying||!twin||graphicsError)+widget('View',view==='eye'?'Overview':view==='overview'?'Eye view':'3D view','view',busy||picking||flying)+'</div>':previewing?'<div class="toolstrip" aria-label="Course preview tools">'+widget('Flyover',flying?'Playing':'','fly',flying||!twin||graphicsError)+widget('View',view==='eye'?'Overview':view==='overview'?'Eye view':'Aerial view','view',flying)+'</div>':'');
+- $('view-tools').innerHTML=flying?btn('Stop flyover','stop-fly','mini'):fieldTest&&view==='eye'&&!graphicsError?'<span class="view-bearing" id="view-bearing">Historical view</span>':'';
++ $('view-tools').innerHTML=flying?btn('Stop flyover','stop-fly','mini'):fieldTest&&view==='eye'&&!graphicsError?'<button class="view-bearing" id="view-bearing" data-act="reset-eye" aria-label="Reset eye view toward green">Reset view</button>':'';
+  const hint=error||notice||(!landscapeReady&&!graphicsError?'Loading historical terrain…':graphicsError?'3D unavailable. Aerial fallback.':'');
+  app.style.setProperty('--header-height',Math.ceil(($('header-wrap').getBoundingClientRect().height||0))+'px');$('hint').innerHTML=hint?'<div class="hintbox '+(error?'error':'')+'">'+esc(hint)+'</div>':'';
+  let body='';const limited=clubOnly(course,s,plan);
+@@ -117,21 +122,30 @@
+  else if(plan?.status==='needs_lie'||(plan?.status==='unsupported_position'&&s.lie==='Unknown')){body=headline('Choose your lie')+'<p class="short">Tap the surface you are standing on. I’ll use that for the next shot.</p><div class="liequick">'+(nearGreen()?['Green','Sand','Fairway','Light rough','Deep rough','Trees']:['Tee','Fairway','Light rough','Deep rough','Sand','Trees']).map(x=>btn(x==='Green'?'On the green':x==='Sand'?'Sand / bunker':x,'lie:'+x)).join('')+btn('Cart path','cart-path')+'</div>'+'';}
+  else{let p=plan?.status,items={needs_lie:['Choose the lie','Choose lie','lie'],needs_wind:['Choose your next club','Record club','club'],green:['On the mapped green','Finish hole','score'],unsupported_lie:['Check the opening in the trees','Record club','club'],unsupported_position:['Choose your next club','Record club','club'],uncertain_decision:['Choose your next club','Record club','club']},a=items[p]||['Choose your actual club','Record club','club'];const tips={needs_lie:'Tap the surface your ball is resting on. The caddie will recalculate.',needs_wind:'Wind is unknown, so I can’t verify an aim line. Choose your club and continue.',green:'Putt normally. Just tell me how many putts when you finish.',unsupported_lie:'Check the actual opening. Pick your club to record the shot.',unsupported_position:'I have your GPS position. I can’t verify an aim line here, but you can keep playing and record your club.',uncertain_decision:'I have your position. Pick your club and a clear target; I’ll record where your ball finishes.'};body=headline(a[0])+'<p class="short guide-next">'+esc(tips[p]||'Choose the club you will actually hit.')+'</p>'+(['unsupported_lie','unsupported_position','uncertain_decision'].includes(p)?'<div class="actionrow">'+btn('Record club','club','primary')+btn('Recovery tips','recovery')+'</div>':btn(a[1],a[2],'primary'));}
+  if(modeSelected&&s.setupDone&&!s.ended&&!flying&&!busy&&!picking&&!scored()&&s.ball&&!s.pending&&!onGreen()&&!greenQuestion()&&nearGreen()&&plan?.status!=='needs_lie'&&!(plan?.status==='unsupported_position'&&s.lie==='Unknown'))body+=btn('I’m on the green','lie:Green','mini green-confirm');
+- if(modeSelected&&s.setupDone&&!s.ended&&!busy&&!picking&&!flying&&s.ball&&!s.pending&&!scored())body+=btn('Lie · '+s.lie,'lie','mini');
++ if(modeSelected&&s.setupDone&&!s.ended&&!busy&&!picking&&!flying&&s.ball&&!s.pending&&!scored()){body+=fieldTest?'<div class="actionrow map-actions">'+btn('Lie · '+s.lie,'lie','mini')+btn('Map check','map-check','mini')+'</div>':btn('Lie · '+s.lie,'lie','mini');const msg=registrationText(registration(course,s.hole,s.ball),s.lie,s.lieConfirmed);if(msg)body+='<p class="muted registration-note">'+esc(msg)+'</p>';}
+  if(gpsFailed&&s.pending&&!busy)body+='<p class="short">If trees block the fix, retry at the resting ball. Do not mark a different spot as the ball.</p>'+btn('Shot played · no GPS finish','no-fix','mini');
+  if(modeSelected&&s.setupDone&&!s.ended&&!flying&&!busy&&!picking)body+='<div class="roundbar '+(onGreen()||scored()?'three':'')+'">'+btn('Reset','reset','mini')+btn('Mark a drop','resolve','mini',!s.ball||scored())+((onGreen()||scored())?'':btn('Finish hole','score','mini',!!s.pending))+btn('End round','end','mini')+'</div>';
+  $('bottom').innerHTML=body;$('dialog').innerHTML=dialog?dialogHTML():'';
+- updateWorld();bindWind();
++ updateWorld();bindWind();if(dialog==='map-check')drawRegistrationMap();
+ }
+ function updateWorld(){if(!course||!s)return;const h=hole(),o=opt(),pen=s.pending,aim=pen?.aim||o?.point,finish=pen?.expected||o?.choice?.model?.center,direction=!pen&&!o&&s.ball&&!onGreen()&&!picking&&!busy?clubOnly(course,s,plan)?.reference:null,center=location(),look=picking||view==='overview'?h.green_point:(!s.ball?h.line[1]||h.green_point:h.green_point);
+  app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px');app.style.setProperty('--dock-height',$('bottom').offsetHeight+'px');drawAerial();const use3d=twin&&view!=='aerial'&&!graphicsError;$('world').hidden=!use3d;$('world-labels').hidden=!use3d;if(use3d){twin.set({point:center,look,view:picking||view==='overview'?'overview':'eye',ball:s.ball?.p||tee(),target:aim,pin:h.green_point,plan:!!aim,direction,finish,preview:pick,startName:!s.ball||s.lie==='Tee'?'TEE':'BALL',scenarios:[],route:h.line});twin.setPick(picking?choosePick:null)}}
+ function choosePick(p){if(!picking||!test())return;if(!course.contains(p)||course.elevation(p)===null){fail(Error('Choose a point on the mapped course.'));return;}pick=p;error='';render()}
+ function drawAerial(){const el=$('aerial'),rect=el.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h||!img)return;const dpr=Math.min(2,devicePixelRatio||1);el.width=w*dpr;el.height=h*dpr;const c=el.getContext('2d');c.scale(dpr,dpr);const H=hole(),o=opt(),aim=s.pending?.aim||o?.point,finish=s.pending?.expected||o?.choice?.model?.center,direction=!s.pending&&!o&&s.ball&&!onGreen()&&!picking&&!busy?clubOnly(course,s,plan)?.reference:null,pts=[...H.line,H.green_point,location(),...(nav?.origin?[nav.origin]:[]),...(pick?[pick]:[]),...(aim?[aim]:[]),...(finish?[finish]:[])],xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2,usable=Math.max(160,h-$('bottom').offsetHeight-150),mid=145+usable/2,k=Math.min(w/(Math.max(...xs)-Math.min(...xs)+100),usable/(Math.max(...ys)-Math.min(...ys)+90)),P=p=>[w/2+(p[0]-cx)*k,mid-(p[1]-cy)*k];transform=(x,y)=>[cx+(x-w/2)/k,cy-(y-mid)/k];let [W,Hm]=course.meta.size;let [x,y]=P([0,Hm]);c.fillStyle='#193b2b';c.fillRect(0,0,w,h);c.drawImage(img,x,y,W*k,Hm*k);
+  const dot=(p,col,name)=>{if(!p)return;let [x,y]=P(p);c.beginPath();c.arc(x,y,8,0,Math.PI*2);c.fillStyle=col;c.fill();c.lineWidth=2;c.strokeStyle='#15291e';c.stroke();c.font='bold 14px system-ui';c.textAlign='center';c.lineWidth=4;c.strokeText(name,x,y-14);c.fillStyle='#fff';c.fillText(name,x,y-14)};
+- if(direction){c.beginPath();c.setLineDash([6,6]);c.moveTo(...P(location()));c.lineTo(...P(direction));c.strokeStyle='#bde8ff';c.lineWidth=2;c.stroke();c.setLineDash([])}if(aim){c.beginPath();c.moveTo(...P(location()));c.lineTo(...P(aim));c.lineWidth=3;c.strokeStyle='#f4c467';c.stroke()}if(nav?.origin){c.beginPath();c.moveTo(...P(nav.origin));c.lineTo(...P(tee()));c.lineWidth=2;c.strokeStyle='#fff';c.stroke();dot(nav.origin,'#7bdfff',nav.source==='current'?'YOU':'LAST MARK')}dot(tee(),'#e2f1a7','HOLE '+s.hole+' TEE');dot(H.green_point,'#a9f4a5','GREEN');dot(s.ball?.p,'#fff','BALL');dot(aim,'#f4c467','AIM');dot(finish,'#7bdfff','FINISH');dot(pick,'#ffa8d5','YOUR MARK')}
++ if(direction){c.beginPath();c.setLineDash([6,6]);c.moveTo(...P(location()));c.lineTo(...P(direction));c.strokeStyle='#bde8ff';c.lineWidth=2;c.stroke();c.setLineDash([])}if(aim){c.beginPath();c.moveTo(...P(location()));c.lineTo(...P(aim));c.lineWidth=3;c.strokeStyle='#f4c467';c.stroke()}if(nav?.origin){c.beginPath();c.moveTo(...P(nav.origin));c.lineTo(...P(tee()));c.lineWidth=2;c.strokeStyle='#fff';c.stroke();dot(nav.origin,'#7bdfff',nav.source==='current'?'YOU':'LAST MARK')}if(s.ball?.kind==='gps'){let [bx,by]=P(s.ball.p);c.beginPath();c.arc(bx,by,s.ball.accuracy*k,0,Math.PI*2);c.fillStyle='#85d6ff32';c.fill();c.strokeStyle='#9adcff';c.lineWidth=1.5;c.setLineDash([3,3]);c.stroke();c.setLineDash([])}dot(tee(),'#e2f1a7','HOLE '+s.hole+' TEE');dot(H.green_point,'#a9f4a5','GREEN');dot(s.ball?.p,'#fff','BALL');dot(aim,'#f4c467','AIM');dot(finish,'#7bdfff','FINISH');dot(pick,'#ffa8d5','YOUR MARK')}
+ $('aerial').addEventListener('click',e=>{if(!picking||!transform)return;const rect=$('aerial').getBoundingClientRect();choosePick(transform(e.clientX-rect.left,e.clientY-rect.top))});
++function drawRegistrationMap(){
++ const el=$('registration-map'),b=s.ball,r=registration(course,s.hole,b);if(!el||!r||!img)return;
++ const w=320,h=228,k=3.1,[W,H]=course.meta.size;
++ el.width=w;el.height=h;const c=el.getContext('2d');const P=p=>[w/2+(p[0]-b.p[0])*k,h/2-(p[1]-b.p[1])*k];
++ c.fillStyle='#203c2d';c.fillRect(0,0,w,h);const [x,y]=P([0,H]);c.drawImage(img,x,y,W*k,H*k);
++ for(const f of course.meta.features){if(!['tee','green','bunker','water_hazard'].includes(f.type)||!f.points.some(p=>Math.abs(p[0]-b.p[0])<75&&Math.abs(p[1]-b.p[1])<75)&&!r.inside.some(q=>q.id===f.id))continue;c.beginPath();c.moveTo(...P(f.points[0]));for(const p of f.points.slice(1))c.lineTo(...P(p));c.closePath();c.strokeStyle={tee:'#efff9e',green:'#a5ff91',bunker:'#ffe4a4',water_hazard:'#5dc5ff'}[f.type];c.lineWidth=2;c.stroke()}
++ c.beginPath();c.arc(w/2,h/2,b.accuracy*k,0,Math.PI*2);c.fillStyle='#8bd8ff55';c.fill();c.strokeStyle='#a3e4ff';c.lineWidth=2;c.setLineDash([4,3]);c.stroke();c.setLineDash([]);c.beginPath();c.arc(w/2,h/2,3.5,0,Math.PI*2);c.fillStyle='#fff';c.fill();c.strokeStyle='#13291e';c.stroke();
++ c.fillStyle='#142a20';c.fillRect(8,8,72,24);c.fillStyle='#fff';c.font='bold 12px system-ui';c.fillText('Grid N ↑',14,24);c.fillRect(12,h-16,10*k,2);c.fillText('10 m',12,h-21);
++}
+ function sheet(title,body,foot=''){return '<div class="sheet-overlay"><section class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(title)+'"><div class="sheet-head"><h2>'+esc(title)+'</h2>'+btn('Close','close','mini')+'</div><div class="sheet-body">'+body+'</div>'+foot+'</section></div>'}
+-function dialogHTML(){if(dialog==='tee-mismatch'&&teeMismatch)return sheet('Confirm your starting hole','<p>Your GPS is near the mapped Hole '+teeMismatch.id+' tee, but Hole '+s.hole+' is selected. Choose the hole you are actually playing; your GPS location will not be moved.</p>'+btn('Use Hole '+teeMismatch.id,'tee-switch','primary')+btn('Keep Hole '+s.hole,'tee-keep'));if(dialog==='gps-help')return sheet('Enable GPS on iPhone','<p>Open this link in Safari. When asked for location, tap Allow.</p><p>If no prompt appears:</p><ol><li>Open iPhone Settings → Privacy &amp; Security → Location Services. Turn it on.</li><li>Find Safari Websites, choose While Using the App and turn on Precise Location.</li><li>Return to this website. In Safari’s page menu, open Website Settings and set Location to Ask or Allow.</li></ol><p>Return here, close this message and retry. If GPS is weak, wait beside your ball under open sky where possible. Never mark a different spot as your ball. No shot or penalty is recorded by a GPS check.</p>',btn('Done','close','primary'));if(dialog==='developer'&&developerMode)return sheet('Developer tools','<p>Engineering-only tools. Simulated data never enters real golfer history.</p>'+btn('Home test (no GPS)','test')+btn('Sample coaching report','sample'));if(dialog==='profiles')return sheet('Who is playing?','<p>Separate local golfer histories. Guest play is temporary and not saved between visits; export before leaving. Old shared guest data is not reused. Named golfer carry settings follow the golfer. Existing records stay unassigned. No account, password or cloud sync; anyone using this browser can switch profiles. Export before clearing browser storage.</p>'+btn('Existing device history','profile:legacy')+btn('New temporary guest','profile:guest')+profiles.map(x=>btn(x.name,'profile:'+x.id)).join('')+'<label>New golfer name<input id="profile-name" maxlength="40"></label>',btn('Create golfer','profile-create','primary'));
++function dialogHTML(){if(dialog==='map-check'&&fieldTest&&s.ball?.kind==='gps'&&!s.pending){const r=registration(course,s.hole,s.ball),fmt=x=>x?(x.inside?'inside · ':'')+x.edgeM.toFixed(1)+' m to edge':'Not mapped';return sheet('Check scenery alignment','<canvas id="registration-map" aria-label="Historical aerial of your GPS position and accuracy circle"></canvas><p>White dot: marked GPS · blue circle: reported ±'+Math.round(r.accuracyM)+' m · outlines: historical tee, green, bunker and water. Not a surveyed current position.</p><div class="map-details"><span>Bunker: '+esc(fmt(r.nearest.bunker))+'</span><span>Green: '+esc(fmt(r.nearest.green))+'</span><span>Tee: '+esc(fmt(r.nearest.tee))+'</span><span>Historical vegetation: '+(r.raisedM>=4?Math.round(r.raisedM)+' m raised returns':'no tall returns at mark')+'</span></div><p>Stand beside the actual landmark, take a photo if useful, and note what you see. Observations stay on your device and in your exported journal; they do not change the course or train your golfer profile.</p><label>Observed landmark<select id="registration-kind"><option value="tee">Tee marker</option><option value="bunker">Bunker edge / lip</option><option value="tree">Tree trunk / edge</option><option value="path">Cart path / fence</option><option value="green">Green edge</option><option value="other">Other</option></select></label><label>Optional note<input id="registration-note" maxlength="160" placeholder="e.g. facing green; lip in front"></label>',btn('Save field observation','save-map-check','primary')+btn('Refresh ball GPS','refresh','mini'))}if(dialog==='tee-mismatch'&&teeMismatch)return sheet('Confirm your starting hole','<p>Your GPS is near the mapped Hole '+teeMismatch.id+' tee, but Hole '+s.hole+' is selected. Choose the hole you are actually playing; your GPS location will not be moved.</p>'+btn('Use Hole '+teeMismatch.id,'tee-switch','primary')+btn('Keep Hole '+s.hole,'tee-keep'));if(dialog==='gps-help')return sheet('Enable GPS on iPhone','<p>Open this link in Safari. When asked for location, tap Allow.</p><p>If no prompt appears:</p><ol><li>Open iPhone Settings → Privacy &amp; Security → Location Services. Turn it on.</li><li>Find Safari Websites, choose While Using the App and turn on Precise Location.</li><li>Return to this website. In Safari’s page menu, open Website Settings and set Location to Ask or Allow.</li></ol><p>Return here, close this message and retry. If GPS is weak, wait beside your ball under open sky where possible. Never mark a different spot as your ball. No shot or penalty is recorded by a GPS check.</p>',btn('Done','close','primary'));if(dialog==='developer'&&developerMode)return sheet('Developer tools','<p>Engineering-only tools. Simulated data never enters real golfer history.</p>'+btn('Home test (no GPS)','test')+btn('Sample coaching report','sample'));if(dialog==='profiles')return sheet('Who is playing?','<p>Separate local golfer histories. Guest play is temporary and not saved between visits; export before leaving. Old shared guest data is not reused. Named golfer carry settings follow the golfer. Existing records stay unassigned. No account, password or cloud sync; anyone using this browser can switch profiles. Export before clearing browser storage.</p>'+btn('Existing device history','profile:legacy')+btn('New temporary guest','profile:guest')+profiles.map(x=>btn(x.name,'profile:'+x.id)).join('')+'<label>New golfer name<input id="profile-name" maxlength="40"></label>',btn('Create golfer','profile-create','primary'));
+  if(dialog==='change-club')return sheet('Change club?', '<p>Only do this if you have not hit the shot.</p>',btn('Choose another club','disarm','primary'));
+  if(dialog==='conditions')return sheet('Shot conditions',btn(windLabel()==='Set wind'?'Wind · unknown':'Wind · '+windLabel(),'wind')+btn('Lie · '+s.lie,'lie'));
+  if(dialog==='lie')return sheet('Ball lie','<p>Tap the surface beneath your ball.</p><div class="grid">'+[...E.lies.filter(x=>x!=='Unknown'),...(s.ball?['Green']:[])].map(x=>btn(x==='Green'?'On the green':x==='Sand'?'Sand / bunker':x,'lie:'+x)).join('')+btn('Cart path','cart-path')+'</div>');
+@@ -158,7 +172,7 @@
+ function bindWind(){if(dialog!=='wind')return;const dial=$('dial');if(!dial)return;const update=()=>{$('arrow').style.transform='rotate('+windDraft.angle+'deg)';$('speed-label').textContent=windDraft.mph+' mph';$('angle').value=Math.round(windDraft.angle)};let dragging=false;const pointer=e=>{let r=dial.getBoundingClientRect();windDraft.angle=R.norm(Math.atan2(e.clientX-r.left-r.width/2,-(e.clientY-r.top-r.height/2))*180/Math.PI);update()};dial.addEventListener('pointerdown',e=>{dragging=true;dial.setPointerCapture(e.pointerId);pointer(e)});dial.addEventListener('pointermove',e=>{if(dragging)pointer(e)});for(let evt of ['pointerup','pointercancel','lostpointercapture'])dial.addEventListener(evt,()=>dragging=false);$('speed').addEventListener('input',e=>{windDraft.mph=+e.target.value;update()});$('angle').addEventListener('input',e=>{windDraft.angle=+e.target.value;update()});}
+ function downloadReport(r,kind=reportKind,share=false){const blob=new Blob([reportPDF(r)],{type:'application/pdf'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Fingertip_'+(kind==='sample'?'SAMPLE':fieldTest?'FIELD':test()?'TEST':'Round')+'_Report.pdf';if(share&&typeof File!=='undefined'&&navigator.canShare&&navigator.share){const f=new File([blob],a.download,{type:blob.type});if(navigator.canShare({files:[f]})){navigator.share({files:[f]}).catch(()=>{notice='Share cancelled or unavailable. Retry Save / share PDF.';render()});URL.revokeObjectURL(url);return}}a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+ function stopFlying(){if(!flying)return;flying=false;twin?.cancelFly();view='eye';render();}
+-function exportJournal(current=false,share=true){const id=dialog==='journal'&&coachingRounds(s).includes(reviewId)?reviewId:s.id,keep=r=>!current||r.roundId===id;const blob=new Blob([JSON.stringify({version:2,release:RELEASE,golfer:profileName(),scope:current?'selected-round':'all-rounds-this-golfer-and-mode',mode:fieldTest?'gps-field-test':s.mode,rounds:s.records.filter(keep),scores:s.scores.filter(keep),exceptions:s.exceptions.filter(keep),bag:s.bag},null,2)],{type:'application/json'}),name=(test()?'Fingertip_Caddie_TEST':fieldTest?'Fingertip_Caddie_FIELD':'Fingertip_Caddie')+(current?'_Round':'_History')+'_Journal.json';if(share&&typeof File!=='undefined'&&navigator.canShare&&navigator.share){const f=new File([blob],name,{type:blob.type});if(navigator.canShare({files:[f]})){navigator.share({files:[f]}).catch(()=>{notice='Share cancelled or unavailable. Use Download JSON instead.';render()});return}}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
++function exportJournal(current=false,share=true){const id=dialog==='journal'&&coachingRounds(s).includes(reviewId)?reviewId:s.id,keep=r=>!current||r.roundId===id;const blob=new Blob([JSON.stringify({version:2,release:RELEASE,golfer:profileName(),scope:current?'selected-round':'all-rounds-this-golfer-and-mode',mode:fieldTest?'gps-field-test':s.mode,rounds:s.records.filter(keep),scores:s.scores.filter(keep),exceptions:s.exceptions.filter(keep),registration:(s.registration||[]).filter(keep),bag:s.bag},null,2)],{type:'application/json'}),name=(test()?'Fingertip_Caddie_TEST':fieldTest?'Fingertip_Caddie_FIELD':'Fingertip_Caddie')+(current?'_Round':'_History')+'_Journal.json';if(share&&typeof File!=='undefined'&&navigator.canShare&&navigator.share){const f=new File([blob],name,{type:blob.type});if(navigator.canShare({files:[f]})){navigator.share({files:[f]}).catch(()=>{notice='Share cancelled or unavailable. Use Download JSON instead.';render()});return}}const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+ app.addEventListener('input',e=>{if(dialog!=='score'||!['putts','extra','penalties'].includes(e.target.id))return;scoreDraft[e.target.id]=e.target.value;scoreDraft.adjust=!!$('score-correction')?.open;const c=R.scoreCounts(s);$('auto-score').textContent=scoreDraft.putts===''?'—':c.tracked+c.confirmed+R.confirmedPenalties(s)+Number(scoreDraft.putts)+Number(scoreDraft.extra)+Number(scoreDraft.penalties);});
+ app.addEventListener('change',e=>{if(e.target.id==='review-round'){reviewId=e.target.value;render();return}if(e.target.id==='hole'){try{const prior=nav?.origin?nav:s.ball?{origin:s.ball.p,accuracy:s.ball.accuracy,source:'last'}:null;set(R.changeHole(s,+e.target.value));nav=prior;resetPlan();view=nav?'aerial':'eye';notice='';error='';render()}catch(e){fail(e)}}});
+ app.addEventListener('click',async e=>{let el=e.target.closest('[data-act]');if(!el||el.disabled||busy&&el.dataset.act!=='cancel-gps')return;const a=el.dataset.act;try{
+@@ -169,6 +183,9 @@
+  if(a.startsWith('profile:')&&!modeSelected){selectProfile(a.slice(8));return}
+  if(a==='gps-help'){dialog='gps-help';render();return}
+  if(a==='gps-check'){checkGPS();return}
++ if(a==='map-check'&&fieldTest&&s.ball?.kind==='gps'&&!s.pending&&!busy){dialog='map-check';render();return}
++ if(a==='save-map-check'&&dialog==='map-check'&&fieldTest&&!s.pending&&s.ball?.kind==='gps'){const k=$('registration-kind').value;if(!['tee','bunker','tree','path','green','other'].includes(k))return;saveRegistration('landmark',k+': '+$('registration-note').value);dialog='';notice='Field observation saved · export round JSON';render();return}
++ if(a==='reset-eye'&&twin&&!flying){twin.reset();return}
+  if(a==='tee-switch'||a==='tee-keep'){if(!teeMismatch)return;const {ball,id}=teeMismatch;teeMismatch=null;if(a==='tee-switch')set(R.changeHole(s,id));dialog='';markBall(ball,false,false,true);return}
+  if(a==='start-round'){set({...s,setupDone:true});dialog='';render();return}
+  if(a==='fly'){if(!twin||graphicsError)return;flying=true;dialog='';view='eye';render();twin.fly(tee(),hole().green_point,()=>{flying=false;view='eye';render()},hole().line);return}
+@@ -207,7 +224,7 @@
+  if(a==='use-limited'){const x=clubOnly(course,s,plan);if(!x)throw Error('No current club guidance.');arm(x.club,null,x.full);return}
+  if(a==='arm-actual'){arm($('club').value,null,$('full').checked);return}
+  if(a.startsWith('role:')){if(plan?.options?.some(x=>x.role===a.slice(5)))selected=a.slice(5);render();return}
+- if(a.startsWith('lie:')){if(s.pending||(!s.ball&&a==='lie:Green'))return;set({...s,lie:a.slice(4),lieConfirmed:true});dialog='';request();render();return}
++ if(a.startsWith('lie:')){if(s.pending||(!s.ball&&a==='lie:Green'))return;set({...s,lie:a.slice(4),lieConfirmed:true});saveRegistration('lie');dialog='';request();render();return}
+  if(a==='wind'){if(s.pending)return;windDraft=null;forecast=null;dialog='wind';render();return}
+  if(a==='forecast'){let old=windDraft;forecast='Loading course-area forecast…';render();try{let r=await courseForecast(course.meta);if(dialog!=='wind'||windDraft!==old)return;if(r.wind){windDraft={mph:r.wind.mph,angle:toRelative(r.wind.from,E.bearing(course.meta,location(),hole().green_point)),source:r.wind};forecast=r.temperature+' · '+r.summary+' · area forecast, not ball-level measurement'}else forecast='Wind unavailable. Set it manually.'}catch{forecast='Forecast unavailable. Set it manually.'}render();return}
+  if(a==='apply-wind'){if(!windDraft||s.pending)return;let from=toFrom(windDraft.angle,E.bearing(course.meta,location(),hole().green_point)),f=windDraft.source,same=f&&Math.min(Math.abs(f.from-from),360-Math.abs(f.from-from))<.5&&f.mph===windDraft.mph;set({...s,windDisabled:false,wind:{mph:windDraft.mph,from,reportedAt:same?f.reportedAt:now(),source:same?'NWS hourly forecast':'Manual',...(same?{expiresAt:f.expiresAt}:{})}});windDraft=null;dialog='';notice='Wind applied · '+windLabel();request();render();return}
+@@ -230,4 +247,4 @@
+  }catch(e){fail(e)}});
+ window.addEventListener('resize',()=>{if(course&&s){app.style.setProperty('--dock-height',$('bottom').offsetHeight+'px');app.style.setProperty('--header-height',Math.ceil(($('header-wrap').getBoundingClientRect().height||0))+'px');drawAerial();twin?.draw()}});
+ setInterval(()=>{if(s?.ball?.kind==='gps'&&!s.pending&&plan&&(plan.conditions==='reported'&&windLabel()==='Set wind')){request();render()}if(s&&modeSelected&&!dialog)autoWind()},1500);
+-(async()=>{try{const [m,g,surface]=await Promise.all([load('data/course.json'),load('data/ground.u16',true),load('data/surface.u16',true)]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(surface));img=new Image();img.src='data/aerial.jpg';await img.decode();let previous=null;try{fieldTest=localStorage.getItem(R.KEY+'-active-mode')==='field';previous=profileId==='guest'?null:JSON.parse(localStorage.getItem(storageKey())||'null')}catch{};modeSelected=!!(R.validate(previous)&&previous.mode!=='example');s=modeSelected?(previous.pending||previous.ended?previous:{...previous,ball:null,lie:'Unknown',undo:null}):{...R.start('example'),hole:1,wind:{mph:0,from:0,reportedAt:now(),source:'Test calm'}};$('loading').hidden=true;render();if(modeSelected&&s.ball&&!s.pending)request();if(modeSelected)autoWind();try{const [idx,V]=await Promise.all([load('data/points.json'),import('./living-twin.mjs?v=field-10')]);const repo=makePointRepository(idx,f=>load('data/points/'+f,true),65);twin=V.makeTwin($('world'),course,img,repo,status=>{if(status.error){graphicsError=true;view='aerial';$('world').hidden=true;$('world-labels').hidden=true;$('hint').innerHTML='<div class="hintbox">3D unavailable. Aerial fallback.</div>';return}if(Number.isFinite(status.headingTrue)&&fieldTest&&view==='eye'&&!flying){const el=$('view-bearing');if(el)el.textContent='View '+Math.round(status.headingTrue)+'° true'}if(status.labels){const panel=$('bottom').getBoundingClientRect();$('world-labels').innerHTML=status.labels.filter(l=>l.y<panel.top-15&&l.y>($("top").getBoundingClientRect().bottom??85)+8).map(l=>'<span class="world-label '+l.kind+'" style="left:'+l.x+'px;top:'+l.y+'px">'+esc(l.text)+'</span>').join('')}if(!status.loading&&!landscapeReady){landscapeReady=true;$('hint').innerHTML=notice?'<div class="hintbox">'+esc(notice)+'</div>':'';app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px')}});render()}catch(e){graphicsError=true;view='aerial';render()}}catch(e){$('loading').hidden=false;$('loading').textContent='Could not open course. '+e.message}})();
++(async()=>{try{const [m,g,surface]=await Promise.all([load('data/course.json'),load('data/ground.u16',true),load('data/surface.u16',true)]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(surface));img=new Image();img.src='data/aerial.jpg';await img.decode();let previous=null;try{fieldTest=localStorage.getItem(R.KEY+'-active-mode')==='field';previous=profileId==='guest'?null:JSON.parse(localStorage.getItem(storageKey())||'null')}catch{};modeSelected=!!(R.validate(previous)&&previous.mode!=='example');s=modeSelected?(previous.pending||previous.ended?previous:{...previous,ball:null,lie:'Unknown',undo:null}):{...R.start('example'),hole:1,wind:{mph:0,from:0,reportedAt:now(),source:'Test calm'}};$('loading').hidden=true;render();if(modeSelected&&s.ball&&!s.pending)request();if(modeSelected)autoWind();try{const [idx,V]=await Promise.all([load('data/points.json'),import('./living-twin.mjs?v=field-11')]);const repo=makePointRepository(idx,f=>load('data/points/'+f,true),65);twin=V.makeTwin($('world'),course,img,repo,status=>{if(status.error){graphicsError=true;view='aerial';$('world').hidden=true;$('world-labels').hidden=true;$('hint').innerHTML='<div class="hintbox">3D unavailable. Aerial fallback.</div>';return}if(Number.isFinite(status.headingTrue)&&fieldTest&&view==='eye'&&!flying){const el=$('view-bearing');viewHeading=status.headingTrue;if(el)el.textContent='View '+Math.round(status.headingTrue)+'° · reset'}if(status.labels){const panel=$('bottom').getBoundingClientRect();$('world-labels').innerHTML=status.labels.filter(l=>l.y<panel.top-15&&l.y>($("top").getBoundingClientRect().bottom??85)+8).map(l=>'<span class="world-label '+l.kind+'" style="left:'+l.x+'px;top:'+l.y+'px">'+esc(l.text)+'</span>').join('')}if(!status.loading&&!landscapeReady){landscapeReady=true;$('hint').innerHTML=notice?'<div class="hintbox">'+esc(notice)+'</div>':'';app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px')}});render()}catch(e){graphicsError=true;view='aerial';render()}}catch(e){$('loading').hidden=false;$('loading').textContent='Could not open course. '+e.message}})();
+--- a/dist/index.html
++++ b/dist/index.html
+@@ -1 +1 @@
+-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10271c"><title>Fingertip Caddie — Elma Meadows</title><link rel="stylesheet" href="style.css?v=field-10"></head><body><main id="app"><section id="landscape" aria-label="Elma Meadows terrain"><canvas id="aerial"></canvas><div id="world"></div><div id="world-labels" aria-hidden="true"></div></section><div id="header-wrap"><header id="top"></header><div id="status-row"><div id="hint" role="status"></div><div id="view-tools"></div></div></div><div id="bottom"></div><div id="dialog"></div><div id="loading">Opening Elma Meadows…</div></main><script type="module" src="immersion.mjs?v=field-10"></script></body></html>
++<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10271c"><title>Fingertip Caddie — Elma Meadows</title><link rel="stylesheet" href="style.css?v=field-11"></head><body><main id="app"><section id="landscape" aria-label="Elma Meadows terrain"><canvas id="aerial"></canvas><div id="world"></div><div id="world-labels" aria-hidden="true"></div></section><div id="header-wrap"><header id="top"></header><div id="status-row"><div id="hint" role="status"></div><div id="view-tools"></div></div></div><div id="bottom"></div><div id="dialog"></div><div id="loading">Opening Elma Meadows…</div></main><script type="module" src="immersion.mjs?v=field-11"></script></body></html>
+--- a/dist/intelligence.mjs
++++ b/dist/intelligence.mjs
+@@ -1,5 +1,5 @@
+ // Integration boundary. Every output is a local, uncalibrated planning estimate.
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import * as T from './tactile-engine.mjs';
+ import * as G from './grid.mjs';
+ const sameBag=b=>Object.keys(b).length===Object.keys(G.bag).length&&Object.entries(G.bag).every(([k,v])=>b[k]===v);
+--- a/dist/living-twin.mjs
++++ b/dist/living-twin.mjs
+@@ -1,9 +1,10 @@
++import {eyeVerticalFov} from './registration.mjs?v=field-11';
+ import {overviewFrame} from './field48.mjs';
+ import * as THREE from './three.mjs';
+ import {createVegetationLayer} from './vegetation.mjs';
+ import {skyColor,hash2} from './landscape-style.mjs';
+ import {flyPath} from './flyover.mjs';
+-import {dist,bearing} from './engine.mjs';
++import {dist,bearing} from './engine.mjs?v=field-11';
+ import {terrainMesh} from './terrain-mesh.mjs';
+ import {tileDistance,selectTiles,sourcePoint,leafColor} from './point-data.mjs';
+ export function makeTwin(host,course,image,pointRepo,onStatus){
+@@ -60,7 +61,7 @@
+  if(mode==='overview'){marker(ball,ballMat);pointMarker(ball,0xffffff,9);pointMarker(referencePin,0x9def90,10)}}
+  function fly(from,to,done,route){let path=flyPath(course,from,to,route);if(!path){done?.();return}cancelAnimationFrame(flightRAF);let start=performance.now();zoom=1;function tick(t){if(disposed)return;let u=Math.min(1,(t-start)/6000),p=path(u),q=p.point;flight={position:new THREE.Vector3(q[0],p.eye-base,-q[1]),look:new THREE.Vector3(q[0]+Math.sin(p.heading)*Math.cos(p.pitch),p.eye-base+Math.sin(p.pitch),-q[1]-Math.cos(p.heading)*Math.cos(p.pitch))};if(!region||dist(region,q)>160)update(q).catch(()=>{});draw();if(u<1)flightRAF=requestAnimationFrame(tick);else{cancelFly();done?.()}}flightRAF=requestAnimationFrame(tick)}
+  function cancelFly(){cancelAnimationFrame(flightRAF);flight=null;if(!region||dist(region,center)>45)update(center).catch(()=>{loading=false;onStatus?.({error:"3D data error; aerial map remains available."})});draw()}
+- function draw(){if(queued||disposed)return;queued=true;requestAnimationFrame(()=>{queued=false;if(disposed)return;let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;if(renderer.domElement.width!==Math.floor(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=64;camera.zoom=zoom;camera.updateProjectionMatrix();let z=(course.elevation(center)??base)-base;if(mode==='eye'){camera.position.set(center[0],z+1.65,-center[1]);camera.lookAt(center[0]+Math.sin(heading)*Math.cos(pitch),z+1.65+Math.sin(pitch),-center[1]-Math.cos(heading)*Math.cos(pitch))}else{let f=overviewFrame(center,referencePin||lastLook||center),fz=(course.elevation(f.focus)??base)-base;camera.position.set(f.focus[0]-Math.sin(heading)*f.range,fz+f.height,-f.focus[1]+Math.cos(heading)*f.range);camera.lookAt(f.focus[0],fz,-f.focus[1])}if(flight){camera.position.copy(flight.position);camera.lookAt(flight.look)}for(let m of Object.values(materials))m.uniforms.focal.value=renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360))*zoom;renderer.render(scene,camera);const labels=[];function label(p,text,kind){if(!p)return;let z=course.elevation(p);if(z===null)return;const v=new THREE.Vector3(p[0],z-base+.7,-p[1]).project(camera);if(v.z>1||v.z< -1||Math.abs(v.x)>.96||Math.abs(v.y)>.96)return;labels.push({text,kind,x:(v.x+1)*w/2,y:(1-v.y)*h/2})}if(mode==="overview"){label(ball,startLabel,"start");label(referencePin,"GREEN","green");label(finishPoint,"EST. FINISH","finish");label(previewPoint,"YOUR MARK","pick")}else if(showPlan)label(finishPoint,"EST. FINISH","finish");onStatus?.({mode,loading,missing,labels,headingTrue:bearing(course.meta,center,[center[0]+Math.sin(heading),center[1]+Math.cos(heading)]),camera:camera.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points})})}
++ function draw(){if(queued||disposed)return;queued=true;requestAnimationFrame(()=>{queued=false;if(disposed)return;let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;if(renderer.domElement.width!==Math.floor(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=mode==='eye'&&!flight?eyeVerticalFov(camera.aspect):64;camera.zoom=zoom;camera.updateProjectionMatrix();let z=(course.elevation(center)??base)-base;if(mode==='eye'){camera.position.set(center[0],z+1.65,-center[1]);camera.lookAt(center[0]+Math.sin(heading)*Math.cos(pitch),z+1.65+Math.sin(pitch),-center[1]-Math.cos(heading)*Math.cos(pitch))}else{let f=overviewFrame(center,referencePin||lastLook||center),fz=(course.elevation(f.focus)??base)-base;camera.position.set(f.focus[0]-Math.sin(heading)*f.range,fz+f.height,-f.focus[1]+Math.cos(heading)*f.range);camera.lookAt(f.focus[0],fz,-f.focus[1])}if(flight){camera.position.copy(flight.position);camera.lookAt(flight.look)}for(let m of Object.values(materials))m.uniforms.focal.value=renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360))*zoom;renderer.render(scene,camera);const labels=[];function label(p,text,kind){if(!p)return;let z=course.elevation(p);if(z===null)return;const v=new THREE.Vector3(p[0],z-base+.7,-p[1]).project(camera);if(v.z>1||v.z< -1||Math.abs(v.x)>.96||Math.abs(v.y)>.96)return;labels.push({text,kind,x:(v.x+1)*w/2,y:(1-v.y)*h/2})}if(mode==="overview"){label(ball,startLabel,"start");label(referencePin,"GREEN","green");label(finishPoint,"EST. FINISH","finish");label(previewPoint,"YOUR MARK","pick")}else if(showPlan)label(finishPoint,"EST. FINISH","finish");onStatus?.({mode,loading,missing,labels,headingTrue:bearing(course.meta,center,[center[0]+Math.sin(heading),center[1]+Math.cos(heading)]),camera:camera.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points})})}
+  const pointers=new Map();let pinch=null,pickHandler=null,pickStart=null;const picker=new THREE.Raycaster();
+  renderer.domElement.style.touchAction='none';renderer.domElement.addEventListener('pointerdown',e=>{if(pointers.size===0)pickStart=[e.clientX,e.clientY];else pickStart=null;renderer.domElement.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pointers.size===2){let [a,b]=[...pointers.values()];pinch={d:dist(a,b),z:zoom}}});
+  renderer.domElement.addEventListener('pointermove',e=>{if(!pointers.has(e.pointerId))return;let old=pointers.get(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);if(pointers.size===2&&pinch){let [a,b]=[...pointers.values()];zoom=Math.max(1,Math.min(3,pinch.z*dist(a,b)/Math.max(1,pinch.d)))}else if(pointers.size===1&&!pinch){heading-=(e.clientX-old[0])*.004;if(mode==='eye')pitch=Math.max(-.55,Math.min(.55,pitch+(e.clientY-old[1])*.003))}draw()});
+--- /dev/null
++++ b/dist/registration.mjs
+@@ -0,0 +1,37 @@
++// Historical map registration diagnostics. Never moves a GPS fix or changes the source geometry.
++import {dist,validPoint} from './engine.mjs?v=field-11';
++export function polygonEdge(p,poly){
++ let inside=false,edge=Infinity;
++ for(let i=0,j=poly.length-1;i<poly.length;j=i++){
++  const a=poly[j],b=poly[i],dx=b[0]-a[0],dy=b[1]-a[1],den=dx*dx+dy*dy;
++  const t=den?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/den)):0;
++  edge=Math.min(edge,dist(p,[a[0]+dx*t,a[1]+dy*t]));
++  if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])inside=!inside;
++ }
++ return {inside,edgeM:edge};
++}
++export function registration(course,hole,ball){
++ if(ball?.kind!=='gps'||!validPoint(ball.p)||!Number.isFinite(ball.accuracy)||ball.accuracy<=0)return null;
++ const relevant=course.meta.features.filter(f=>['tee','bunker','green','water_hazard'].includes(f.type));
++ const all=relevant.map(f=>({...polygonEdge(ball.p,f.points),id:f.id,type:f.type})).sort((a,b)=>a.edgeM-b.edgeM);
++ const nearest=type=>all.find(x=>x.type===type)||null;
++ const close=all.filter(f=>f.edgeM<=ball.accuracy||f.inside);
++ return {accuracyM:ball.accuracy,nearest:{tee:nearest('tee'),bunker:nearest('bunker'),green:nearest('green'),water:nearest('water_hazard')},boundary: close.filter(f=>f.edgeM<=ball.accuracy),inside:close.filter(f=>f.inside),raisedM:course.height(ball.p),elevationM:course.elevation(ball.p)};
++}
++export function registrationText(r,lie,confirmed){
++ if(!r)return '';
++ const n=r.nearest, names={tee:'tee',bunker:'bunker',green:'green',water_hazard:'water'};
++ if(confirmed&&lie==='Sand'&&n.bunker&&!n.bunker.inside)return 'Sand confirmed; historical bunker edge is '+n.bunker.edgeM.toFixed(1)+' m from this mark. Check the actual lip.';
++ if(confirmed&&lie==='Green'&&n.green&&!n.green.inside)return 'Green confirmed; historical green edge is '+n.green.edgeM.toFixed(1)+' m from this mark.';
++ if(r.boundary.length)return 'GPS accuracy overlaps a mapped '+[...new Set(r.boundary.map(f=>names[f.type]))].join(' / ')+' edge. Trust the actual surface.';
++ if(r.raisedM>=4&&confirmed&&['Fairway','Light rough'].includes(lie))return 'Historical vegetation at this mark; actual trees may differ.';
++ return '';
++}
++export function recordObservation(course,s,{kind='lie',note='',heading=null,at=Date.now()}={}){
++ const b=s.ball,r=registration(course,s.hole,b);
++ if(!s.fieldTest||s.pending||!r)return null;
++ return {roundId:s.id,holeId:s.hole,kind,at,fix:{p:[...b.p],accuracy:b.accuracy,stamp:b.stamp,...(b.rawGPS?{rawGPS:{...b.rawGPS}}:{})},lie:s.lie,confirmed:!!s.lieConfirmed,note:String(note).trim().slice(0,160),viewHeadingTrue:Number.isFinite(heading)?heading:null,model:r};
++}
++export function eyeVerticalFov(aspect,horizontal=55){
++ return 2*Math.atan(Math.tan(horizontal*Math.PI/360)/Math.max(.25,aspect))*180/Math.PI;
++}
+--- a/dist/round-report.mjs
++++ b/dist/round-report.mjs
+@@ -1,5 +1,5 @@
+-import * as E from './engine.mjs';
+-import * as R from './round.mjs';
++import * as E from './engine.mjs?v=field-11';
++import * as R from './round.mjs?v=field-11';
+ const rnd=n=>Math.round(n),valid=n=>Number.isFinite(n),num=n=>valid(n)?rnd(n)+' yd':'Not available',esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const median=a=>{const b=a.slice().sort((x,y)=>x-y),i=Math.floor(b.length/2);return b.length?(b.length%2?b[i]:(b[i-1]+b[i])/2):null};
+ export function shotDetail(r){
+--- a/dist/round.mjs
++++ b/dist/round.mjs
+@@ -1,8 +1,8 @@
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import {activeWind} from './wind-state.mjs';
+ export const KEY='fingertip-immersion-v1';
+ export const start=(mode='advice',bag=E.EXAMPLE)=>({id:crypto.randomUUID(),mode,hole:1,bag:{...bag},ball:null,lie:'Unknown',wind:null,pending:null,records:[],scores:[],exceptions:[],last:null,search:null,undo:null});
+-export const newRound=s=>({...start(s.mode,s.bag),records:s.records,scores:s.scores,exceptions:s.exceptions});
++export const newRound=s=>({...start(s.mode,s.bag),records:s.records,scores:s.scores,exceptions:s.exceptions,registration:s.registration||[]});
+ export const norm=a=>((a%360)+360)%360;
+ export const bearing=(a,b)=>norm(Math.atan2(b[0]-a[0],b[1]-a[1])*180/Math.PI);
+ export function validate(s){return !!s&&typeof s.id==='string'&&['advice','restricted','example'].includes(s.mode)&&Number.isInteger(s.hole)&&s.hole>=1&&s.hole<=18&&Array.isArray(s.records)&&Array.isArray(s.scores)&&Array.isArray(s.exceptions)&&(!s.ball||E.validPoint(s.ball.p)&&Number.isFinite(s.ball.stamp)&&['gps','practice'].includes(s.ball.kind))&&(!s.pending||s.pending.holeId===s.hole&&E.validPoint(s.pending.start?.p)&&E.CLUBS.includes(s.pending.club))&&s.records.every(r=>r&&E.validPoint(r.start?.p)&&E.validPoint(r.end?.p)&&Number.isFinite(r.totalYd))&&s.bag&&Object.entries(s.bag).every(([k,v])=>E.CLUBS.includes(k)&&Number.isFinite(v)&&v>=5&&v<=350);}
+@@ -36,6 +36,6 @@
+ export function clearProgress(s,scope){
+  if(!['hole','round'].includes(scope))throw Error('Invalid reset scope.');
+  const keep=r=>r.roundId!==s.id||(scope==='hole'&&r.holeId!==s.hole);
+- const clean={...s,records:s.records.filter(keep),scores:s.scores.filter(keep),exceptions:s.exceptions.filter(keep),ball:null,pending:null,lie:'Unknown',search:null,undo:null,last:null,ended:false};
++ const clean={...s,records:s.records.filter(keep),scores:s.scores.filter(keep),exceptions:s.exceptions.filter(keep),registration:(s.registration||[]).filter(keep),ball:null,pending:null,lie:'Unknown',search:null,undo:null,last:null,ended:false};
+  return scope==='round'?{...clean,id:crypto.randomUUID(),wind:null,windDisabled:true}:clean;
+ }
+--- a/dist/strategy17.mjs
++++ b/dist/strategy17.mjs
+@@ -1,7 +1,7 @@
+ import {benignTeeCell} from './gps-origin.mjs';
+ // Original implementation of stochastic shortest-path value iteration.
+ // Costs, endpoint distributions and weather responses are illustrative, not calibrated.
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import * as G from './grid.mjs';
+ import * as T from './tactile-engine.mjs';
+ import * as I from './intelligence.mjs';
+--- a/dist/style.css
++++ b/dist/style.css
+@@ -71,3 +71,11 @@
+ #bottom .strategy button{font-size:12px;overflow-wrap:anywhere}#bottom .strategy button:disabled{opacity:.66}
+ #bottom .strategy-note,#bottom .release{font-size:12px;margin:0;line-height:1.25}
+ @media(max-width:380px){#bottom{padding:9px 10px;gap:6px}#bottom .short{font-size:14px}#bottom .primary{min-height:48px;font-size:18px}#bottom .strategy button{font-size:11px}}
++
++/* Candidate 11: optional field-registration view, no permanent controls in Play Golf. */
++#registration-map{width:100%;max-width:420px;aspect-ratio:320/228;align-self:center;object-fit:contain;border-radius:12px;border:1px solid var(--edge)}
++.map-details{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px;color:var(--dim)}
++#bottom .map-actions button{flex:1;min-width:0}
++#bottom .registration-note{font-size:12px;line-height:1.25;margin:0}
++#view-tools .view-bearing{font-size:11px;min-height:30px;padding:5px 8px}
++#view-tools .view-bearing{pointer-events:auto}
+--- a/dist/tactile-engine.mjs
++++ b/dist/tactile-engine.mjs
+@@ -1,4 +1,4 @@
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ export const MODES=['advisory','distance'];
+ export function containsPolygon(p,vs){let hit=false;for(let i=0,j=vs.length-1;i<vs.length;j=i++){let a=vs[i],b=vs[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit}return hit}
+ export const circle=(p,r,n=24)=>Array.from({length:n},(_,i)=>[p[0]+Math.cos(i*2*Math.PI/n)*r,p[1]+Math.sin(i*2*Math.PI/n)*r]);
+--- a/dist/weather.mjs
++++ b/dist/weather.mjs
+@@ -1,5 +1,5 @@
+ // Public course point only: no device location is transmitted. NWS defines forecast on ~2.5 km grids.
+-import {inverse} from './engine.mjs';
++import {inverse} from './engine.mjs?v=field-11';
+ const compass=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+ export const directionDegrees=d=>{const i=compass.indexOf(String(d).trim().toUpperCase());return i<0?null:i*22.5};
+ export const compassName=d=>Number.isFinite(d)?compass[Math.round(d/22.5)%16]:'unknown';
+--- a/dist/worker.mjs
++++ b/dist/worker.mjs
+@@ -1,6 +1,6 @@
+-import * as E from './engine.mjs';
++import * as E from './engine.mjs?v=field-11';
+ import * as G from './grid.mjs';
+-import {decide} from './decision.mjs?v=field-10';
++import {decide} from './decision.mjs?v=field-11';
+ let course,manifest,grids=new Map();
+ const get=async(p,bin=false)=>{const r=await fetch(p);if(!r.ok)throw Error('Could not load '+p);return bin?r.arrayBuffer():r.json();};
+ const init=async()=>{if(course)return;const [m,g,s,n]=await Promise.all([get('data/course.json'),get('data/ground.u16',true),get('data/surface.u16',true),get('data/grid18/grid-manifest.json')]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(s));manifest=n.holes;};
