@@ -1,0 +1,367 @@
+--- a/dist/assistance.mjs
++++ b/dist/assistance.mjs
+@@ -1,7 +1,7 @@
+ // Adapters for the existing evidence-only coaching engine and recovery guidance.
+ // No state writes, new GPS requests, advice overrides, or network calls.
+ import {buildReport,roundChoices,reportMarkup} from './coaching.mjs';
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import {setupContent} from './human22.mjs';
+ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const mode=s=>s.mode==='example'?'practice':s.mode==='restricted'?'distance':'recreational';
+--- a/dist/decision.mjs
++++ b/dist/decision.mjs
+@@ -1,8 +1,8 @@
+-import * as E from './engine.mjs?v=field-12';
+-import {windForGrid} from './wind-state.mjs?v=field-12';
+-import * as S from './strategy17.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
++import {windForGrid} from './wind-state.mjs?v=field-13';
++import * as S from './strategy17.mjs?v=field-13';
+ import * as G from './grid.mjs';
+-import {bearing, norm} from './round.mjs?v=field-12';
++import {bearing, norm} from './round.mjs?v=field-13';
+ export function plausibleWinds(ball,pin,now=Date.now()){const heading=bearing(ball.p,pin);return [0,1,2,3,4].map((i)=>({mph:i?8:0,from:i?norm(heading+90*(i-1)):0,reportedAt:now,source:'Sensitivity scenario'}));}
+ export const balanced=p=>p?.status==='ready'?p.options?.find(o=>o.role==='Balanced'):null;
+ export function stableSelection(plans,{aimM=12}={}){let a=balanced(plans[0]);return !!a&&plans.every(p=>{const b=balanced(p);return !!b&&a.choice.club===b.choice.club&&E.dist(a.point,b.point)<=aimM;});}
+--- a/dist/essence.mjs
++++ b/dist/essence.mjs
+@@ -1,8 +1,8 @@
+ // Honest club-only guidance when the spatial planner cannot verify an aim line.
+ // No modeled finish, confirmed aim or hazard-clearance claim.
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import * as G from './grid.mjs';
+-import {playingYards} from './strategy17.mjs?v=field-12';
++import {playingYards} from './strategy17.mjs?v=field-13';
+ import {activeWind} from './wind-state.mjs';
+ export function clubOnly(course,s,plan){
+  if(!s.ball||!E.markedBall(course,s.ball)||s.mode==='restricted'||!['uncertain_decision','unsupported_position','unsupported_lie','insufficient_coverage','confirm_position','confirm_lie','needs_wind'].includes(plan?.status))return null;
+--- a/dist/flyover.mjs
++++ b/dist/flyover.mjs
+@@ -2,21 +2,36 @@
+ const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]),clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+ export function routeWaypoints(from,to,route=[]){
+  if(!Array.isArray(route)||route.length<2)return [from,to];
+- // Join the nearest mapped centerline leg, then follow its remaining turns.
+  let best={d:Infinity,i:0,q:from};for(let i=0;i<route.length-1;i++){let a=route[i],b=route[i+1],x=b[0]-a[0],y=b[1]-a[1],t=clamp(((from[0]-a[0])*x+(from[1]-a[1])*y)/Math.max(.001,x*x+y*y),0,1),q=[a[0]+x*t,a[1]+y*t],d=dist(from,q);if(d<best.d)best={d,i,q}}
+- let points=[from,best.q,...route.slice(best.i+1,-1),to];return points.filter((p,i)=>i===0||dist(p,points[i-1])>2);
++ let points=[from,best.q,...route.slice(best.i+1,-1)].filter((p,i,a)=>i===0||dist(p,a[i-1])>2);
++ if(dist(points.at(-1),to)<2&&points.length>1)points.pop();return [...points,to];
+ }
++function smooth(a,r){let weights=Array.from({length:2*r+1},(_,j)=>Math.exp(-.5*((j-r)/Math.max(1,r/2))**2)),sum=weights.reduce((a,b)=>a+b,0);return a.map((_,i)=>weights.reduce((s,w,j)=>s+w*a[clamp(i+j-r,0,a.length-1)],0)/sum)}
++function cubic(a,f){let i=Math.min(a.length-2,Math.floor(f)),t=f-i,p=a[Math.max(0,i-1)],q=a[i],r=a[i+1],s=a[Math.min(a.length-1,i+2)];return q+.5*t*(r-p+t*(2*p-5*q+4*r-s+t*(3*q-p-3*r+s)))}
++export function flightProgress(t){t=clamp(t,0,1);const r=.12;return t<r?t*t/(2*r*(1-r)):t>1-r?1-(1-t)**2/(2*r*(1-r)):(t-r/2)/(1-r)}
+ export function flyPath(course,from,to,route=[]){
+  if(dist(from,to)<2)return null;
+- let points=routeWaypoints(from,to,route);if(points.length<2)return null;
+- // Smooth horizontal curve follows the real centerline. Use dense, precomputed
+- // terrain/canopy envelope and a forward/backward slope limiter for smooth lift.
+- let curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(p[0],0,-p[1])),false,'centripetal');
+- let N=192,rows=[];for(let i=0;i<=N;i++){let u=i/N,v=curve.getPointAt(u),p=[v.x,-v.z];if(!course.contains(p)||course.elevation(p)==null){let k=Math.min(points.length-2,Math.floor(u*(points.length-1))),t=u*(points.length-1)-k;p=points[k].map((x,j)=>x+(points[k+1][j]-x)*t)}let g=course.elevation(p)??course.meta.zBase,h=0;
+- for(let x of [-4,0,4])for(let y of [-4,0,4]){let q=[p[0]+x,p[1]+y],z=course.elevation(q);if(z!==null)h=Math.max(h,z-g+(course.height(q)||0))}
+- let clearance=Math.max(14,h+13),rise=10+30*Math.sin(Math.PI*u);rows.push({point:p,eye:g+clearance+rise});}
+- for(let i=1;i<=N;i++)rows[i].eye=Math.max(rows[i].eye,rows[i-1].eye-1.4);
+- for(let i=N-1;i>=0;i--)rows[i].eye=Math.max(rows[i].eye,rows[i+1].eye-1.4);
+- return v=>{let u=clamp(v,0,1),f=u*N,i=Math.min(N-1,Math.floor(f)),t=f-i,a=rows[i],b=rows[i+1],p=a.point.map((x,j)=>x+(b.point[j]-x)*t),g=course.elevation(p)??course.meta.zBase,eye=Math.max(a.eye+(b.eye-a.eye)*t,g+(course.height(p)||0)+12);
+- let ahead=rows[Math.min(N,i+12)].point,behind=rows[Math.max(0,i-4)].point,heading=Math.atan2(ahead[0]-behind[0],ahead[1]-behind[1]),lookDist=Math.max(25,dist(p,ahead)),pitch=clamp(Math.atan2((course.elevation(ahead)??g)-eye,lookDist*2),-1.16,-.18);return {point:p,eye,heading,pitch}};
++ let points=routeWaypoints(from,to,route);
++ const curve=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(p[0],0,-p[1])),false,'centripetal');
++ curve.arcLengthDivisions= Math.max(512,Math.ceil(points.slice(1).reduce((s,p,i)=>s+dist(p,points[i]),0)*5));curve.updateArcLengths();
++ let length=curve.getLength(),N=Math.max(256,Math.ceil(length*2)),step=length/N;
++ const point=u=>{let v=curve.getPointAt(clamp(u,0,1));return [v.x,-v.z]};
++ const ground=p=>course.elevation(p)??course.meta.zBase;
++ const floor=p=>{let z=ground(p);for(let x of [-4,0,4])for(let y of [-4,0,4]){let q=[p[0]+x,p[1]+y];if(course.elevation(q)!=null)z=Math.max(z,ground(q)+(course.height(q)||0))}return z+14};
++ const pts=Array.from({length:N+1},(_,i)=>point(i/N)),floors=pts.map(floor);
++ if(pts.some(p=>!course.contains(p)||course.elevation(p)==null))return null;
++ let eye=floors.map((z,i)=>z+10+22*Math.sin(Math.PI*i/N));
++ for(let i=1;i<=N;i++)eye[i]=Math.max(eye[i],eye[i-1]-.45*step);
++ for(let i=N-1;i>=0;i--)eye[i]=Math.max(eye[i],eye[i+1]-.45*step);
++ eye=smooth(eye,Math.ceil(12/step));
++ // Precompute a clearance correction; no discontinuous per-frame altitude clamp.
++ let deficit=0;for(let j=0;j<=N*4;j++){let f=j/4;deficit=Math.max(deficit,floor(point(f/N))-cubic(eye,f))}
++ eye=eye.map(z=>z+deficit+2);
++ const look=Math.max(1,Math.round(35/step)),back=Math.max(1,Math.round(12/step));
++ let yaw=pts.map((p,i)=>{let a=pts[Math.max(0,i-back)],b=pts[Math.min(N,i+look)];return Math.atan2(b[0]-a[0],b[1]-a[1])});
++ for(let i=1;i<=N;i++)yaw[i]=yaw[i-1]+Math.atan2(Math.sin(yaw[i]-yaw[i-1]),Math.cos(yaw[i]-yaw[i-1]));
++ yaw=smooth(yaw,Math.ceil(16/step));
++ let pitch=smooth(pts.map((p,i)=>{let a=pts[Math.min(N,i+look)];return clamp(Math.atan2(ground(a)-eye[i],Math.max(25,dist(p,a))*2),-1.05,-.22)}),Math.ceil(18/step));
++ const path=v=>{let u=clamp(v,0,1),f=u*N;return {point:point(u),eye:cubic(eye,f),heading:cubic(yaw,f),pitch:clamp(cubic(pitch,f),-1.05,-.22)}};
++ path.lengthM=length;path.durationMs=clamp(7000+length*12,8000,14000);return path;
+ }
+--- a/dist/grid.mjs
++++ b/dist/grid.mjs
+@@ -1,5 +1,5 @@
+ // Mission 12: compiled decision geography, not a calibrated score/flight predictor.
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import {containsPolygon} from './tactile-engine.mjs';
+ export const F={UNKNOWN:1,OUTSIDE:2,WATER:4,SAND:8,RAISED:16,GREEN:32,OTHER_GREEN:64,TEE:128};
+ export const ids=Array.from({length:18},(_,i)=>i+1), step=4, bag=E.EXAMPLE;
+--- a/dist/human22.mjs
++++ b/dist/human22.mjs
+@@ -1,5 +1,5 @@
+ // Presentation-only helpers; no inferred swing faults, no invented flight or hazard clearance.
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import * as G from './grid.mjs';
+ export function riskLabel(r){
+  if(!Number.isFinite(r))return 'Risk unknown';
+--- a/dist/immersion.mjs
++++ b/dist/immersion.mjs
+@@ -1,12 +1,13 @@
+-import {summarize,reportHTML,reportPDF,exampleReport} from './round-report.mjs?v=field-12';
+-import {activeWind,windForGrid} from './wind-state.mjs?v=field-12';
+-import {windComponents} from './strategy17.mjs?v=field-12';
+-import {clubOnly,directAlternative} from './essence.mjs?v=field-12';
++import {paintWater} from './water-style.mjs?v=field-13';
++import {summarize,reportHTML,reportPDF,exampleReport} from './round-report.mjs?v=field-13';
++import {activeWind,windForGrid} from './wind-state.mjs?v=field-13';
++import {windComponents} from './strategy17.mjs?v=field-13';
++import {clubOnly,directAlternative} from './essence.mjs?v=field-13';
+ import {acquireGPS} from './gps-acquisition.mjs';
+-import {registration,registrationText,recordObservation,hazardNotice} from './registration.mjs?v=field-12';
+-import * as E from './engine.mjs?v=field-12';
++import {registration,registrationText,recordObservation,hazardNotice} from './registration.mjs?v=field-13';
++import * as E from './engine.mjs?v=field-13';
+ import * as G from './grid.mjs';
+-import * as R from './round.mjs?v=field-12';
++import * as R from './round.mjs?v=field-13';
+ import {makePointRepository} from './point-data.mjs';
+ import {courseForecast,compassName} from './weather.mjs';
+ import {toRelative,toFrom} from './cockpit.mjs';
+@@ -20,7 +21,7 @@
+ let nearAcquiredAt=null,relief=null,dropPlayed=false,correctDrop=false,forecastAttempt=0,nav=null,gpsFailed=false;
+ let course,img,twin=null,s=null,view='eye',picking=false,pick=null,drop=false,near=null,dialog='',notice='',error='',plan=null,selected='Balanced',worker=null,epoch=0,calculating=false,busy=false,windDraft=null,forecast=null,transform=null,landscapeReady=false,graphicsError=false,modeSelected=false,reviewId=null, forecastPending=false, fieldTest=false, flying=false, reportKind='current', reportSaved=false,gpsCancel=null,scoreDraft=null,forecastState='';
+ const developerMode=new URLSearchParams(globalThis.location?.search||'').get('developer')==='1';
+-const RELEASE='C12 · 2027-01-01';
++const RELEASE='C13 · 2027-01-01';
+ let viewHeading=null;
+ function fixSample(coords,stamp){const b=E.fix(course,coords,stamp);return fieldTest?{...b,rawGPS:{latitude:coords.latitude,longitude:coords.longitude}}:b;}
+ function saveRegistration(kind,note=''){const row=recordObservation(course,s,{kind,note,heading:kind==='landmark'&&view==='eye'?viewHeading:null});if(row&&!(s.registration||[]).some(x=>x.roundId===row.roundId&&x.holeId===row.holeId&&x.kind===row.kind&&x.note===row.note&&x.fix?.stamp===row.fix.stamp&&x.viewHeadingTrue===row.viewHeadingTrue&&x.lie===row.lie))set({...s,registration:[...(s.registration||[]),row]});}
+@@ -59,7 +60,7 @@
+ function persist(){if(!test()&&profileId!=='guest')try{localStorage.setItem(storageKey(),JSON.stringify(s))}catch{notice='Storage unavailable. Export your journal before closing.'}}
+ function set(x){s=x;persist()}
+ function resetPlan(){epoch++;if(calculating&&worker){worker.terminate();worker=null;}plan=null;calculating=false}
+-function request(){resetPlan();if(!s.ball||s.pending||scored()||s.mode==='restricted')return;if(!test()&&s.lie==='Unknown'&&nearGreen()){plan={status:'needs_lie',options:[]};return}if(['low','blocked'].includes(s.obstruction)){plan={status:'unsupported_lie',options:[]};return}if(s.lie==='Green'){plan={status:'green',options:[]};return}if(s.lieConfirmed&&G.classifier(course,s.hole)(s.ball.p)&G.F.GREEN){plan={status:'unsupported_position',options:[]};return}const id=++epoch;calculating=true;try{worker??=new Worker(new URL('./worker.mjs?v=field-12',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id!==id||id!==epoch)return;calculating=false;if(data.error){error=data.error;plan=null}else plan=data.plan;render();};worker.onerror=()=>{if(id!==epoch)return;calculating=false;error='Could not calculate a recommendation. Record your actual club instead.';render()};worker.postMessage({id,state:{hole:s.hole,mode:s.mode,ball:s.ball,lie:s.lie,wind:activeWind(s),windDisabled:!!s.windDisabled,bag:s.bag,events:R.learningRecords(s)}})}catch(e){calculating=false;error='Recommendation worker unavailable.'}}
++function request(){resetPlan();if(!s.ball||s.pending||scored()||s.mode==='restricted')return;if(!test()&&s.lie==='Unknown'&&nearGreen()){plan={status:'needs_lie',options:[]};return}if(['low','blocked'].includes(s.obstruction)){plan={status:'unsupported_lie',options:[]};return}if(s.lie==='Green'){plan={status:'green',options:[]};return}if(s.lieConfirmed&&G.classifier(course,s.hole)(s.ball.p)&G.F.GREEN){plan={status:'unsupported_position',options:[]};return}const id=++epoch;calculating=true;try{worker??=new Worker(new URL('./worker.mjs?v=field-13',import.meta.url),{type:'module'});worker.onmessage=({data})=>{if(data.id!==id||id!==epoch)return;calculating=false;if(data.error){error=data.error;plan=null}else plan=data.plan;render();};worker.onerror=()=>{if(id!==epoch)return;calculating=false;error='Could not calculate a recommendation. Record your actual club instead.';render()};worker.postMessage({id,state:{hole:s.hole,mode:s.mode,ball:s.ball,lie:s.lie,wind:activeWind(s),windDisabled:!!s.windDisabled,bag:s.bag,events:R.learningRecords(s)}})}catch(e){calculating=false;error='Recommendation worker unavailable.'}}
+ function syncLie(previous){if(!s.ball)return;const flag=G.classifier(course,s.hole)(s.ball.p);if(!G.bad(flag)&&flag&G.F.TEE)s={...s,lie:'Tee'};else if(!G.bad(flag)&&flag&G.F.SAND)s={...s,lie:'Sand'};else if(previous&&previous!=='Unknown'&&previous!=='Green'&&!G.bad(flag))s={...s,lie:previous};persist()}
+ async function autoWind(){if(typeof document.hidden==='boolean'&&document.hidden||test()||s.windDisabled||forecastPending||s.pending||s.wind&&windLabel()!=='Set wind'||!modeSelected||now()-forecastAttempt<60000)return;forecastAttempt=now();const id=s.id, priorWind=s.wind;forecastPending=true;forecastState='Checking forecast';try{const r=await courseForecast(course.meta);if(s.id===id&&s.wind===priorWind&&!s.windDisabled&&!s.pending&&dialog!=='wind'&&dialog!=='bag'){if(r.wind){set({...s,wind:r.wind});forecastState='';if(s.ball)request();}else forecastState='Unavailable';render()}}catch{if(s.id===id&&s.wind===priorWind&&!s.windDisabled){forecastState='Unavailable';if(!dialog)render()}}finally{forecastPending=false;if(!dialog&&s.id===id)render()}}
+ function markBall(ball,short=false,green=false,confirmedHole=false){gpsFailed=false;
+@@ -107,7 +108,7 @@
+  let body='';const limited=clubOnly(course,s,plan);
+  const headline=(a,b='')=>'<div class="headline"><h1>'+esc(a)+'</h1>'+(b?'<strong>'+esc(b)+'</strong>':'')+'</div>';
+  const conditions=(omit='')=>'<div class="conditions">'+(omit==='wind'?'':btn(windLabel()==='Set wind'?'Set wind':'Wind · '+windLabel(),'wind','mini'))+(omit==='lie'?'':btn(s.lie==='Unknown'?'Choose lie':'Lie · '+s.lie,'lie','mini'))+'</div>';
+- if(previewing)body=headline(flying?'Hole '+s.hole+' flyover':'Explore Hole '+s.hole)+'<p class="short">'+(flying?'Follow the mapped route from tee to green.':'Choose a hole above. View its terrain, or take a flyover. No GPS, shots or scores are recorded.')+'</p>'+(flying?btn('Stop flyover','stop-fly','primary'):btn('Back to start','preview-exit','mini'));
++ if(previewing)body=headline(flying?'Hole '+s.hole+' flyover':'Explore Hole '+s.hole)+'<p class="short">'+(flying?'Follow the mapped route from tee to green.':'Choose a hole above. View its terrain, or take a flyover. No GPS, shots or scores are recorded.')+'</p>'+(flying?btn('Stop flyover','stop-fly','primary'):(hazardBlock(course,{...s,ball:{p:tee(),kind:'practice'}},null)+btn('Back to start','preview-exit','mini')));
+  else if(!modeSelected)body='<div class="welcome-kicker">ELMA MEADOWS · 18 HOLES</div>'+headline('Your course. Your caddie.')+'<p class="muted release">'+RELEASE+'</p>'+btn('Golfer · '+profileName(),'profiles','mini')+'<p class="short">GPS-assisted play and virtual walks are for on-site use at Elma Meadows Golf Course.</p><div class="mode-choices">'+btn('Play Golf','live','primary')+btn('Virtual Golf Walk','field','live-choice')+btn('Explore the Course','preview','live-choice')+'</div><p class="muted">Virtual walks use real GPS positions but do not count as golf performance.</p>'+(developerMode?btn('Developer tools','developer','mini'):'');
+  else if(s.ended)body=headline('Round complete')+'<p class="short">'+(profileId==='guest'?'Guest round is temporary; export it before leaving.':'Your round is saved. Start again whenever you’re ready.')+'</p>'+btn('Start fresh','restart-after-report','primary')+btn('Open round report','open-report');
+  else if(!s.setupDone)body=headline(fieldTest?'Before your virtual walk':'Before you tee off')+'<p class="short">Review your carry distances and playing conditions above. Default club distances are examples, not your measured carry.</p>'+(!test()?'<p class="muted">'+esc(gpsCheck||'On iPhone, open in Safari and allow precise location when asked.')+'</p><div class="actionrow">'+btn(gpsChecking?'Cancel GPS check':'Check GPS',gpsChecking?'cancel-gps':'gps-check','mini')+btn('GPS help','gps-help','mini',busy)+'</div>':'')+'<div class="setuprow">'+btn('Review My Clubs','bag','',busy)+btn('Review Wind','wind','',busy)+'</div>'+(!fieldTest&&!test()?btn(s.walkOnly?'Walk-through only ✓':'Simulating shots? Enable walk-through','walk-only','mini'):'')+btn('Start round','start-round','primary',busy)+'<p class="muted">Starting on Hole '+s.hole+'. Choose a different hole above before marking.</p>';
+@@ -127,7 +128,7 @@
+  else if(o){body='<div class="caddie-label">CADDIE RECOMMENDS</div>'+headline(o.choice.club,Math.round(o.yards)+' yd aim target')+'<p class="short guide-next">'+esc(clubReason(o))+'</p>'+hazardBlock(course,s,o.point)+strategyControls(o,null)+btn('Use '+o.choice.club+(directAlternative(course,s,plan)?' layup':''),'play','primary')+(directAlternative(course,s,plan)?btn('Direct · '+directAlternative(course,s,plan).club+' (club only)','use-direct','mini')+'<p class="muted">Direct approach is a distance estimate only. Use it if the actual line is clear.</p>':'')+btn('Other club','club','mini');}
+  else if(limited){body=headline(limited.club,limited.reference?'Distance only':'Recovery / distance')+'<p class="short guide-next">'+esc(limited.reason)+'</p>'+hazardBlock(course,s,null)+(['Tee','Fairway','Light rough'].includes(s.lie)?strategyControls(null,limited):'')+btn('Use '+limited.club,'use-limited','primary')+(s.lie==='Trees'||s.obstruction==='low'?'<div class="actionrow">'+btn('Recovery tips','recovery','mini')+btn('Other club','club','mini')+'</div>':btn('Other club','club','mini'));}
+  else if(plan?.status==='needs_lie'||(plan?.status==='unsupported_position'&&s.lie==='Unknown')){body=headline('Choose your lie')+'<p class="short">Select the surface under your ball.</p><div class="liequick">'+(nearGreen()?['Green','Sand','Fairway','Light rough','Deep rough']:['Tee','Fairway','Light rough','Deep rough','Sand']).map(x=>btn(x==='Green'?'On the green':x==='Sand'?'Sand / bunker':x,'lie:'+x)).join('')+btn('Cart path','cart-path')+'</div>'+'';}
+- else{let p=plan?.status,items={needs_lie:['Choose the lie','Choose lie','lie'],needs_wind:['Choose your next club','Record club','club'],green:['On the mapped green','Finish hole','score'],unsupported_lie:['Check the opening in the trees','Record club','club'],unsupported_position:['Choose your next club','Record club','club'],uncertain_decision:['Choose your next club','Record club','club']},a=items[p]||['Choose your actual club','Record club','club'];const tips={needs_lie:'Tap the surface your ball is resting on. The caddie will recalculate.',needs_wind:'Wind is unknown, so I can’t verify an aim line. Choose your club and continue.',green:'Putt normally. Just tell me how many putts when you finish.',unsupported_lie:'Check the actual opening. Pick your club to record the shot.',unsupported_position:'I have your GPS position. I can’t verify an aim line here, but you can keep playing and record your club.',uncertain_decision:'I have your position. Pick your club and a clear target; I’ll record where your ball finishes.'};body=headline(a[0])+'<p class="short guide-next">'+esc(tips[p]||'Choose the club you will actually hit.')+'</p>'+(['unsupported_lie','unsupported_position','uncertain_decision'].includes(p)?'<div class="actionrow">'+btn('Record club','club','primary')+btn('Recovery tips','recovery')+'</div>':btn(a[1],a[2],'primary'));}
++ else{let p=plan?.status,items={needs_lie:['Choose the lie','Choose lie','lie'],needs_wind:['Choose your next club','Record club','club'],green:['On the mapped green','Finish hole','score'],unsupported_lie:['Check the opening in the trees','Record club','club'],unsupported_position:['Choose your next club','Record club','club'],uncertain_decision:['Choose your next club','Record club','club']},a=items[p]||['Choose your actual club','Record club','club'];const tips={needs_lie:'Tap the surface your ball is resting on. The caddie will recalculate.',needs_wind:'Wind is unknown, so I can’t verify an aim line. Choose your club and continue.',green:'Putt normally. Just tell me how many putts when you finish.',unsupported_lie:'Check the actual opening. Pick your club to record the shot.',unsupported_position:'I have your GPS position. I can’t verify an aim line here, but you can keep playing and record your club.',uncertain_decision:'I have your position. Pick your club and a clear target; I’ll record where your ball finishes.'};body=headline(a[0])+'<p class="short guide-next">'+esc(tips[p]||'Choose the club you will actually hit.')+'</p>'+hazardBlock(course,s,null)+(['unsupported_lie','unsupported_position','uncertain_decision'].includes(p)?'<div class="actionrow">'+btn('Record club','club','primary')+btn('Recovery tips','recovery')+'</div>':btn(a[1],a[2],'primary'));}
+  if(modeSelected&&s.setupDone&&!s.ended&&!flying&&!busy&&!picking&&!scored()&&s.ball&&!s.pending&&!onGreen()&&!greenQuestion()&&nearGreen()&&plan?.status!=='needs_lie'&&!(plan?.status==='unsupported_position'&&s.lie==='Unknown'))body+=btn('I’m on the green','lie:Green','mini green-confirm');
+  if(modeSelected&&s.setupDone&&!s.ended&&!busy&&!picking&&!flying&&s.ball&&!s.pending&&!scored()&&s.lie!=='Unknown'&&!onGreen()){body+=fieldTest?'<div class="actionrow map-actions">'+btn('Lie · '+s.lie,'lie','mini')+btn('Map check','map-check','mini')+'</div>':btn('Lie · '+s.lie,'lie','mini');const msg=registrationText(registration(course,s.hole,s.ball),s.lie,s.lieConfirmed);if(msg)body+='<p class="muted registration-note">'+esc(msg)+'</p>';}
+  if(fieldTest&&s.ball&&!s.pending&&!scored()&&(onGreen()||s.lie==='Unknown')&&!busy&&!picking&&!flying)body+=btn('Map check','map-check','mini');
+@@ -142,7 +143,7 @@
+ function updateWorld(){if(!course||!s)return;const h=hole(),o=opt(),pen=s.pending,aim=pen?.aim||o?.point,finish=pen?.expected||o?.choice?.model?.center,direction=!pen&&!o&&s.ball&&!onGreen()&&!picking&&!busy?clubOnly(course,s,plan)?.reference:null,center=location(),look=picking||view==='overview'?h.green_point:(!s.ball?h.line[1]||h.green_point:h.green_point);
+  app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px');app.style.setProperty('--dock-height',$('bottom').offsetHeight+'px');drawAerial();const use3d=twin&&view!=='aerial'&&!graphicsError;$('world').hidden=!use3d;$('world-labels').hidden=!use3d;if(use3d){twin.set({point:center,look,view:picking||view==='overview'?'overview':'eye',ball:s.ball?.p||tee(),target:aim,pin:h.green_point,plan:!!aim,direction,finish,preview:pick,startName:!s.ball||s.lie==='Tee'?'TEE':'BALL',scenarios:[],route:h.line});twin.setPick(picking?choosePick:null)}}
+ function choosePick(p){if(!picking||!test())return;if(!course.contains(p)||course.elevation(p)===null){fail(Error('Choose a point on the mapped course.'));return;}pick=p;error='';render()}
+-function drawAerial(){const el=$('aerial'),rect=el.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h||!img)return;const dpr=Math.min(2,devicePixelRatio||1);el.width=w*dpr;el.height=h*dpr;const c=el.getContext('2d');c.scale(dpr,dpr);const H=hole(),o=opt(),aim=s.pending?.aim||o?.point,finish=s.pending?.expected||o?.choice?.model?.center,direction=!s.pending&&!o&&s.ball&&!onGreen()&&!picking&&!busy?clubOnly(course,s,plan)?.reference:null,pts=[...H.line,H.green_point,location(),...(nav?.origin?[nav.origin]:[]),...(pick?[pick]:[]),...(aim?[aim]:[]),...(finish?[finish]:[])],xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2,usable=Math.max(160,h-$('bottom').offsetHeight-150),mid=145+usable/2,k=Math.min(w/(Math.max(...xs)-Math.min(...xs)+100),usable/(Math.max(...ys)-Math.min(...ys)+90)),P=p=>[w/2+(p[0]-cx)*k,mid-(p[1]-cy)*k];transform=(x,y)=>[cx+(x-w/2)/k,cy-(y-mid)/k];let [W,Hm]=course.meta.size;let [x,y]=P([0,Hm]);c.fillStyle='#193b2b';c.fillRect(0,0,w,h);c.drawImage(img,x,y,W*k,Hm*k);
++function drawAerial(){const el=$('aerial'),rect=el.getBoundingClientRect(),w=rect.width,h=rect.height;if(!w||!h||!img)return;const dpr=Math.min(2,devicePixelRatio||1);el.width=w*dpr;el.height=h*dpr;const c=el.getContext('2d');c.scale(dpr,dpr);const H=hole(),o=opt(),aim=s.pending?.aim||o?.point,finish=s.pending?.expected||o?.choice?.model?.center,direction=!s.pending&&!o&&s.ball&&!onGreen()&&!picking&&!busy?clubOnly(course,s,plan)?.reference:null,pts=[...H.line,H.green_point,location(),...(nav?.origin?[nav.origin]:[]),...(pick?[pick]:[]),...(aim?[aim]:[]),...(finish?[finish]:[])],xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2,usable=Math.max(160,h-$('bottom').offsetHeight-150),mid=145+usable/2,k=Math.min(w/(Math.max(...xs)-Math.min(...xs)+100),usable/(Math.max(...ys)-Math.min(...ys)+90)),P=p=>[w/2+(p[0]-cx)*k,mid-(p[1]-cy)*k];transform=(x,y)=>[cx+(x-w/2)/k,cy-(y-mid)/k];let [W,Hm]=course.meta.size;let [x,y]=P([0,Hm]);c.fillStyle='#193b2b';c.fillRect(0,0,w,h);c.drawImage(img,x,y,W*k,Hm*k);paintWater(c,course.meta,P);
+  const dot=(p,col,name)=>{if(!p)return;let [x,y]=P(p);c.beginPath();c.arc(x,y,8,0,Math.PI*2);c.fillStyle=col;c.fill();c.lineWidth=2;c.strokeStyle='#15291e';c.stroke();c.font='bold 14px system-ui';c.textAlign='center';c.lineWidth=4;c.strokeText(name,x,y-14);c.fillStyle='#fff';c.fillText(name,x,y-14)};
+  if(direction){c.beginPath();c.setLineDash([6,6]);c.moveTo(...P(location()));c.lineTo(...P(direction));c.strokeStyle='#bde8ff';c.lineWidth=2;c.stroke();c.setLineDash([])}if(aim){c.beginPath();c.moveTo(...P(location()));c.lineTo(...P(aim));c.lineWidth=3;c.strokeStyle='#f4c467';c.stroke()}if(nav?.origin){c.beginPath();c.moveTo(...P(nav.origin));c.lineTo(...P(tee()));c.lineWidth=2;c.strokeStyle='#fff';c.stroke();dot(nav.origin,'#7bdfff',nav.source==='current'?'YOU':'LAST MARK')}if(s.ball?.kind==='gps'){let [bx,by]=P(s.ball.p);c.beginPath();c.arc(bx,by,s.ball.accuracy*k,0,Math.PI*2);c.fillStyle='#85d6ff32';c.fill();c.strokeStyle='#9adcff';c.lineWidth=1.5;c.setLineDash([3,3]);c.stroke();c.setLineDash([])}dot(tee(),'#e2f1a7','HOLE '+s.hole+' TEE');dot(H.green_point,'#a9f4a5','GREEN');dot(s.ball?.p,'#fff','BALL');dot(aim,'#f4c467','AIM');dot(finish,'#7bdfff','FINISH');dot(pick,'#ffa8d5','YOUR MARK')}
+ $('aerial').addEventListener('click',e=>{if(!picking||!transform)return;const rect=$('aerial').getBoundingClientRect();choosePick(transform(e.clientX-rect.left,e.clientY-rect.top))});
+@@ -269,4 +270,4 @@
+  }catch(e){fail(e)}});
+ window.addEventListener('resize',()=>{if(course&&s){app.style.setProperty('--dock-height',$('bottom').offsetHeight+'px');app.style.setProperty('--header-height',Math.ceil(($('header-wrap').getBoundingClientRect().height||0))+'px');drawAerial();twin?.draw()}});
+ setInterval(()=>{if(s?.ball?.kind==='gps'&&!s.pending&&plan&&(plan.conditions==='reported'&&windLabel()==='Set wind')){request();render()}if(s&&modeSelected&&!dialog)autoWind()},1500);
+-(async()=>{try{const [m,g,surface]=await Promise.all([load('data/course.json'),load('data/ground.u16',true),load('data/surface.u16',true)]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(surface));img=new Image();img.src='data/aerial.jpg';await img.decode();let previous=null;try{fieldTest=localStorage.getItem(R.KEY+'-active-mode')==='field';previous=profileId==='guest'?null:JSON.parse(localStorage.getItem(storageKey())||'null')}catch{};modeSelected=!!(R.validate(previous)&&previous.mode!=='example');s=modeSelected?(previous.pending||previous.ended?previous:{...previous,ball:null,lie:'Unknown',undo:null}):{...R.start('example'),hole:1,wind:{mph:0,from:0,reportedAt:now(),source:'Test calm'}};$('loading').hidden=true;render();if(modeSelected&&s.ball&&!s.pending)request();if(modeSelected)autoWind();try{const [idx,V]=await Promise.all([load('data/points.json'),import('./living-twin.mjs?v=field-12')]);const repo=makePointRepository(idx,f=>load('data/points/'+f,true),65);twin=V.makeTwin($('world'),course,img,repo,status=>{if(status.error){graphicsError=true;view='aerial';$('world').hidden=true;$('world-labels').hidden=true;$('hint').innerHTML='<div class="hintbox">3D unavailable. Aerial fallback.</div>';return}if(Number.isFinite(status.headingTrue)&&fieldTest&&view==='eye'&&!flying){const el=$('view-bearing');viewHeading=status.headingTrue;if(el)el.textContent='View '+Math.round(status.headingTrue)+'° · reset'}if(status.labels){const panel=$('bottom').getBoundingClientRect();$('world-labels').innerHTML=status.labels.filter(l=>l.y<panel.top-15&&l.y>($("top").getBoundingClientRect().bottom??85)+8).map(l=>'<span class="world-label '+l.kind+'" style="left:'+l.x+'px;top:'+l.y+'px">'+esc(l.text)+'</span>').join('')}if(!status.loading&&!landscapeReady){landscapeReady=true;$('hint').innerHTML=notice?'<div class="hintbox">'+esc(notice)+'</div>':'';app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px')}});render()}catch(e){graphicsError=true;view='aerial';render()}}catch(e){$('loading').hidden=false;$('loading').textContent='Could not open course. '+e.message}})();
++(async()=>{try{const [m,g,surface]=await Promise.all([load('data/course.json'),load('data/ground.u16',true),load('data/surface.u16',true)]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(surface));img=new Image();img.src='data/aerial.jpg';await img.decode();let previous=null;try{fieldTest=localStorage.getItem(R.KEY+'-active-mode')==='field';previous=profileId==='guest'?null:JSON.parse(localStorage.getItem(storageKey())||'null')}catch{};modeSelected=!!(R.validate(previous)&&previous.mode!=='example');s=modeSelected?(previous.pending||previous.ended?previous:{...previous,ball:null,lie:'Unknown',undo:null}):{...R.start('example'),hole:1,wind:{mph:0,from:0,reportedAt:now(),source:'Test calm'}};$('loading').hidden=true;render();if(modeSelected&&s.ball&&!s.pending)request();if(modeSelected)autoWind();try{const [idx,V]=await Promise.all([load('data/points.json'),import('./living-twin.mjs?v=field-13')]);const repo=makePointRepository(idx,f=>load('data/points/'+f,true),65);twin=V.makeTwin($('world'),course,img,repo,status=>{if(status.error){graphicsError=true;view='aerial';$('world').hidden=true;$('world-labels').hidden=true;$('hint').innerHTML='<div class="hintbox">3D unavailable. Aerial fallback.</div>';return}if(Number.isFinite(status.headingTrue)&&fieldTest&&view==='eye'&&!flying){const el=$('view-bearing');viewHeading=status.headingTrue;if(el)el.textContent='View '+Math.round(status.headingTrue)+'° · reset'}if(status.labels){const panel=$('bottom').getBoundingClientRect();$('world-labels').innerHTML=status.labels.filter(l=>l.y<panel.top-15&&l.y>($("top").getBoundingClientRect().bottom??85)+8).map(l=>'<span class="world-label '+l.kind+'" style="left:'+l.x+'px;top:'+l.y+'px">'+esc(l.text)+'</span>').join('')}if(!status.loading&&!landscapeReady){landscapeReady=true;$('hint').innerHTML=notice?'<div class="hintbox">'+esc(notice)+'</div>':'';app.style.setProperty('--header-height',Math.ceil($('header-wrap').getBoundingClientRect().height||0)+'px')}});render()}catch(e){graphicsError=true;view='aerial';render()}}catch(e){$('loading').hidden=false;$('loading').textContent='Could not open course. '+e.message}})();
+--- a/dist/index.html
++++ b/dist/index.html
+@@ -1 +1 @@
+-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10271c"><title>Fingertip Caddie — Elma Meadows</title><link rel="stylesheet" href="style.css?v=field-12"></head><body><main id="app"><section id="landscape" aria-label="Elma Meadows terrain"><canvas id="aerial"></canvas><div id="world"></div><div id="world-labels" aria-hidden="true"></div></section><div id="header-wrap"><header id="top"></header><div id="status-row"><div id="hint" role="status"></div><div id="view-tools"></div></div></div><div id="bottom"></div><div id="dialog"></div><div id="loading">Opening Elma Meadows…</div></main><script type="module" src="immersion.mjs?v=field-12"></script></body></html>
++<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#10271c"><title>Fingertip Caddie — Elma Meadows</title><link rel="stylesheet" href="style.css?v=field-13"></head><body><main id="app"><section id="landscape" aria-label="Elma Meadows terrain"><canvas id="aerial"></canvas><div id="world"></div><div id="world-labels" aria-hidden="true"></div></section><div id="header-wrap"><header id="top"></header><div id="status-row"><div id="hint" role="status"></div><div id="view-tools"></div></div></div><div id="bottom"></div><div id="dialog"></div><div id="loading">Opening Elma Meadows…</div></main><script type="module" src="immersion.mjs?v=field-13"></script></body></html>
+--- a/dist/intelligence.mjs
++++ b/dist/intelligence.mjs
+@@ -1,5 +1,5 @@
+ // Integration boundary. Every output is a local, uncalibrated planning estimate.
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import * as T from './tactile-engine.mjs';
+ import * as G from './grid.mjs';
+ const sameBag=b=>Object.keys(b).length===Object.keys(G.bag).length&&Object.entries(G.bag).every(([k,v])=>b[k]===v);
+--- a/dist/living-twin.mjs
++++ b/dist/living-twin.mjs
+@@ -1,10 +1,11 @@
+-import {eyeVerticalFov} from './registration.mjs?v=field-12';
++import {eyeVerticalFov} from './registration.mjs?v=field-13';
+ import {overviewFrame} from './field48.mjs';
+ import * as THREE from './three.mjs';
+ import {createVegetationLayer} from './vegetation.mjs';
+ import {skyColor,hash2} from './landscape-style.mjs';
+-import {flyPath} from './flyover.mjs';
+-import {dist,bearing} from './engine.mjs?v=field-12';
++import {flyPath,flightProgress} from './flyover.mjs?v=field-13';
++import {paintWater} from './water-style.mjs?v=field-13';
++import {dist,bearing} from './engine.mjs?v=field-13';
+ import {terrainMesh} from './terrain-mesh.mjs';
+ import {tileDistance,selectTiles,sourcePoint,leafColor} from './point-data.mjs';
+ export function makeTwin(host,course,image,pointRepo,onStatus){
+@@ -13,7 +14,7 @@
+  const skyCanvas=document.createElement('canvas');skyCanvas.width=160;skyCanvas.height=90;const skyCtx=skyCanvas.getContext('2d');let sk=skyCtx.createImageData(160,90);for(let y=0;y<90;y++)for(let x=0;x<160;x++){let i=(y*160+x)*4;sk.data.set([...skyColor(x/159,y/89),255],i)}skyCtx.putImageData(sk,0,0);const skyTex=new THREE.CanvasTexture(skyCanvas);skyTex.colorSpace=THREE.SRGBColorSpace;scene.background=skyTex;
+  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false,powerPreference:'default'}); renderer.setPixelRatio(Math.min(devicePixelRatio||1,host.clientWidth<600?1.0:1.5));renderer.outputColorSpace=THREE.SRGBColorSpace;host.append(renderer.domElement);const camera=new THREE.PerspectiveCamera(64,1,.3,3500);
+ 
+- const texture=new THREE.Texture(image);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;
++ const display=document.createElement('canvas');display.width=W;display.height=H;const displayCtx=display.getContext('2d');displayCtx.drawImage(image,0,0,W,H);paintWater(displayCtx,course.meta,p=>[p[0],H-p[1]]);const texture=new THREE.CanvasTexture(display);texture.colorSpace=THREE.SRGBColorSpace;texture.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());texture.needsUpdate=true;
+  // Split geographic regions by distance, keeping actual 1m shared edges.
+  const groundMat=new THREE.MeshBasicMaterial({map:texture,side:THREE.DoubleSide,vertexColors:true});
+  const lift={value:1};groundMat.onBeforeCompile=shader=>{
+@@ -59,7 +60,7 @@
+  for(let f of overlays){if(['hide','tree','branch'].includes(f.kind))continue;let z=course.elevation(f.p);if(z===null)continue;let mat=new THREE.MeshBasicMaterial({color:f.kind==='tree'?0x46865b:f.kind==='water'?0x3994c9:0xd4b077,transparent:true,opacity:.72,depthWrite:false});let geo=f.kind==='tree'?new THREE.SphereGeometry(f.radius,16,10):new THREE.CircleGeometry(f.radius,32);let o=new THREE.Mesh(geo,mat);o.position.set(f.p[0],z-base+(f.kind==='tree'?f.height/2:.4),-f.p[1]);if(f.kind==='tree')o.scale.y=f.height/(2*f.radius);else o.rotation.x=-Math.PI/2;guide.add(o)}
+  if(referencePin){let z=course.elevation(referencePin);if(z!==null){let mast=new THREE.Mesh(new THREE.CylinderGeometry(.016,.016,2.05,6),new THREE.MeshBasicMaterial({color:0xf9f5e6}));mast.position.set(referencePin[0],z-base+1.025,-referencePin[1]);guide.add(mast);let flag=new THREE.Mesh(new THREE.PlaneGeometry(.56,.32),new THREE.MeshBasicMaterial({color:0xd9b45c,side:THREE.DoubleSide}));flag.position.set(referencePin[0]+.28,z-base+1.89,-referencePin[1]);guide.add(flag)}}
+  if(mode==='overview'){marker(ball,ballMat);pointMarker(ball,0xffffff,9);pointMarker(referencePin,0x9def90,10)}}
+- function fly(from,to,done,route){let path=flyPath(course,from,to,route);if(!path){done?.();return}cancelAnimationFrame(flightRAF);let start=performance.now();zoom=1;function tick(t){if(disposed)return;let u=Math.min(1,(t-start)/6000),p=path(u),q=p.point;flight={position:new THREE.Vector3(q[0],p.eye-base,-q[1]),look:new THREE.Vector3(q[0]+Math.sin(p.heading)*Math.cos(p.pitch),p.eye-base+Math.sin(p.pitch),-q[1]-Math.cos(p.heading)*Math.cos(p.pitch))};if(!region||dist(region,q)>160)update(q).catch(()=>{});draw();if(u<1)flightRAF=requestAnimationFrame(tick);else{cancelFly();done?.()}}flightRAF=requestAnimationFrame(tick)}
++ function fly(from,to,done,route){let path=flyPath(course,from,to,route);if(!path){done?.();return}cancelAnimationFrame(flightRAF);let start=null,waiting=performance.now();zoom=1;function tick(t){if(disposed)return;if(start===null){if(loading&&t-waiting<5000){flightRAF=requestAnimationFrame(tick);return}start=t}let elapsed=t-start,u=flightProgress(elapsed/path.durationMs),p=path(u),q=p.point;flight={position:new THREE.Vector3(q[0],p.eye-base,-q[1]),look:new THREE.Vector3(q[0]+Math.sin(p.heading)*Math.cos(p.pitch),p.eye-base+Math.sin(p.pitch),-q[1]-Math.cos(p.heading)*Math.cos(p.pitch))};draw();if(elapsed<path.durationMs+650)flightRAF=requestAnimationFrame(tick);else{cancelFly();done?.()}}flightRAF=requestAnimationFrame(tick)}
+  function cancelFly(){cancelAnimationFrame(flightRAF);flight=null;if(!region||dist(region,center)>45)update(center).catch(()=>{loading=false;onStatus?.({error:"3D data error; aerial map remains available."})});draw()}
+  function draw(){if(queued||disposed)return;queued=true;requestAnimationFrame(()=>{queued=false;if(disposed)return;let w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;if(renderer.domElement.width!==Math.floor(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.floor(h*renderer.getPixelRatio()))renderer.setSize(w,h,false);camera.aspect=w/h;camera.fov=mode==='eye'&&!flight?eyeVerticalFov(camera.aspect):64;camera.zoom=zoom;camera.updateProjectionMatrix();let z=(course.elevation(center)??base)-base;if(mode==='eye'){camera.position.set(center[0],z+1.65,-center[1]);camera.lookAt(center[0]+Math.sin(heading)*Math.cos(pitch),z+1.65+Math.sin(pitch),-center[1]-Math.cos(heading)*Math.cos(pitch))}else{let f=overviewFrame(center,referencePin||lastLook||center),fz=(course.elevation(f.focus)??base)-base;camera.position.set(f.focus[0]-Math.sin(heading)*f.range,fz+f.height,-f.focus[1]+Math.cos(heading)*f.range);camera.lookAt(f.focus[0],fz,-f.focus[1])}if(flight){camera.position.copy(flight.position);camera.lookAt(flight.look)}for(let m of Object.values(materials))m.uniforms.focal.value=renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360))*zoom;renderer.render(scene,camera);const labels=[];function label(p,text,kind){if(!p)return;let z=course.elevation(p);if(z===null)return;const v=new THREE.Vector3(p[0],z-base+.7,-p[1]).project(camera);if(v.z>1||v.z< -1||Math.abs(v.x)>.96||Math.abs(v.y)>.96)return;labels.push({text,kind,x:(v.x+1)*w/2,y:(1-v.y)*h/2})}if(mode==="overview"){label(ball,startLabel,"start");label(referencePin,"GREEN","green");label(finishPoint,"EST. FINISH","finish");label(previewPoint,"YOUR MARK","pick")}else if(showPlan)label(finishPoint,"EST. FINISH","finish");onStatus?.({mode,loading,missing,labels,headingTrue:bearing(course.meta,center,[center[0]+Math.sin(heading),center[1]+Math.cos(heading)]),camera:camera.position.toArray(),drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,points:renderer.info.render.points})})}
+  const pointers=new Map();let pinch=null,pickHandler=null,pickStart=null;const picker=new THREE.Raycaster();
+--- a/dist/registration.mjs
++++ b/dist/registration.mjs
+@@ -1,5 +1,5 @@
+ // Historical map registration diagnostics. Never moves a GPS fix or changes the source geometry.
+-import {dist,validPoint,hazardCrossings} from './engine.mjs?v=field-12';
++import {dist,validPoint,hazardCrossings} from './engine.mjs?v=field-13';
+ export function polygonEdge(p,poly){
+  let inside=false,edge=Infinity;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+@@ -36,6 +36,35 @@
+  return 2*Math.atan(Math.tan(horizontal*Math.PI/360)/Math.max(.25,aspect))*180/Math.PI;
+ }
+ 
++// Distances are historical polygon geometry, never a guarantee of clearance.
++const yd=m=>Math.round(m*1.0936133);
++export function waterThreats(course,start,goal,accuracy=0){
++ const dx=goal[0]-start[0],dy=goal[1]-start[1],den=dx*dx+dy*dy;
++ if(den<.01)return [];
++ const margin=Math.min(15,Math.max(0,Number(accuracy)||0));
++ return course.meta.features.filter(f=>f.type==='water_hazard').flatMap(f=>{
++  const a=polygonEdge(start,f.points),b=polygonEdge(goal,f.points);
++  const crossing=hazardCrossings({hazardPolygons:[f]},start,goal)[0];
++  let nearest={d:Infinity,t:0,side:0};
++  for(const p of f.points){let x=p[0]-start[0],y=p[1]-start[1],t=Math.max(0,Math.min(1,(x*dx+y*dy)/den)),d=Math.hypot(x-t*dx,y-t*dy);if(d<nearest.d)nearest={d,t,side:dx*y-dy*x}}
++  const side=nearest.side>=0?'left':'right';
++  if(crossing)return [{id:f.id,kind:'crossing',crossing,startInside:a.inside,targetInside:b.inside}];
++  if(a.inside||a.edgeM<=Math.max(8,margin))return [{id:f.id,kind:'nearBall',edgeM:a.edgeM,inside:a.inside,side}];
++  if(b.inside||b.edgeM<=35)return [{id:f.id,kind:'nearTarget',edgeM:b.edgeM,side}];
++  if(nearest.t>0&&nearest.t<1&&nearest.d<=22+margin)return [{id:f.id,kind:'nearLine',edgeM:nearest.d,side,alongYd:yd(nearest.t*Math.sqrt(den))}];
++  return [];
++ });
++}
++function waterMessage(t,line){
++ if(t.kind==='crossing'){
++  if(t.startInside)return 'Marked ball in mapped water; confirm actual lie or relief.';
++  if(t.targetInside)return 'Target in mapped water; choose a different landing area.';
++  return 'Mapped water crosses '+line+' '+Math.floor(t.crossing.entryYd)+'–'+Math.ceil(t.crossing.exitYd)+' yd out. Check carry or lay up.';
++ }
++ if(t.kind==='nearBall')return 'Mapped water edge about '+yd(t.edgeM)+' yd from ball; confirm actual position.';
++ if(t.kind==='nearTarget')return 'Mapped water '+t.side+' of target (edge ~'+yd(t.edgeM)+' yd away). Favor the opposite side if clear.';
++ return 'Mapped water '+t.side+' of line near '+t.alongYd+' yd (edge ~'+yd(t.edgeM)+' yd from line).';
++}
+ // Report documented mapped hazards only; no assertion of current clearance.
+ export function hazardNotice(course,s,target){
+  if(!s.ball)return '';
+@@ -46,10 +75,11 @@
+   for(const f of near){const c=f.points.reduce((a,p)=>[a[0]+p[0]/f.points.length,a[1]+p[1]/f.points.length],[0,0]);const side=vx*(c[1]-green[1])-vy*(c[0]-green[0]);sides.add(side>0?'left':'right');}
+   messages.push('Mapped greenside bunker'+(near.length>1?'s':'')+(sides.size===2?' on both sides':' nearby')+'.');
+  }
+- // Use exact segment intersection from the geometry engine.
+- const water=hazardCrossings(course,start,goal).find(x=>x.type==='water_hazard');
+- if(water)messages.push('Mapped water on '+(target?'planned':'green-center')+' line, '+Math.round(water.entryYd)+'–'+Math.round(water.exitYd)+' yd.');
+- if(!water&&target&&hazardCrossings(course,start,green).some(x=>x.type==='water_hazard'))messages.push('Mapped water on direct green line.');
++ const threats=waterThreats(course,start,goal,s.ball.accuracy);
++ for(const t of threats)messages.unshift(waterMessage(t,target?'planned line':'green-center line'));
++ if(target&&dist(target,green)>1){const direct=waterThreats(course,start,green,s.ball.accuracy);
++  for(const t of direct)if(t.kind==='crossing'&&!threats.some(x=>x.id===t.id&&x.kind==='crossing'))messages.push(waterMessage(t,'direct green line'));
++ }
+  if(s.ball.kind==='gps'&&course.inside(start)&&polygonEdge(start,course.meta.boundary).edgeM<=Math.max(15,s.ball.accuracy||0))messages.push('Near historical course boundary; verify actual OB markers.');
+  return messages.join(' ');
+ }
+--- a/dist/round-report.mjs
++++ b/dist/round-report.mjs
+@@ -1,5 +1,5 @@
+-import * as E from './engine.mjs?v=field-12';
+-import * as R from './round.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
++import * as R from './round.mjs?v=field-13';
+ const rnd=n=>Math.round(n),valid=n=>Number.isFinite(n),num=n=>valid(n)?rnd(n)+' yd':'Not available',esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const median=a=>{const b=a.slice().sort((x,y)=>x-y),i=Math.floor(b.length/2);return b.length?(b.length%2?b[i]:(b[i-1]+b[i])/2):null};
+ export function shotDetail(r){
+--- a/dist/round.mjs
++++ b/dist/round.mjs
+@@ -1,4 +1,4 @@
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import {activeWind} from './wind-state.mjs';
+ export const KEY='fingertip-immersion-v1';
+ export const start=(mode='advice',bag=E.EXAMPLE)=>({id:crypto.randomUUID(),mode,hole:1,bag:{...bag},ball:null,lie:'Unknown',obstruction:'unknown',wind:null,pending:null,records:[],scores:[],exceptions:[],last:null,search:null,undo:null});
+--- a/dist/strategy17.mjs
++++ b/dist/strategy17.mjs
+@@ -1,7 +1,7 @@
+ import {benignTeeCell} from './gps-origin.mjs';
+ // Original implementation of stochastic shortest-path value iteration.
+ // Costs, endpoint distributions and weather responses are illustrative, not calibrated.
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import * as G from './grid.mjs';
+ import * as T from './tactile-engine.mjs';
+ import * as I from './intelligence.mjs';
+--- a/dist/tactile-engine.mjs
++++ b/dist/tactile-engine.mjs
+@@ -1,4 +1,4 @@
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ export const MODES=['advisory','distance'];
+ export function containsPolygon(p,vs){let hit=false;for(let i=0,j=vs.length-1;i<vs.length;j=i++){let a=vs[i],b=vs[j];if((a[1]>p[1])!==(b[1]>p[1])&&p[0]<(b[0]-a[0])*(p[1]-a[1])/(b[1]-a[1])+a[0])hit=!hit}return hit}
+ export const circle=(p,r,n=24)=>Array.from({length:n},(_,i)=>[p[0]+Math.cos(i*2*Math.PI/n)*r,p[1]+Math.sin(i*2*Math.PI/n)*r]);
+--- /dev/null
++++ b/dist/water-style.mjs
+@@ -0,0 +1,14 @@
++// A readable water treatment restricted to the historical mapped polygons.
++// Original aerial imagery, classification polygons and elevation remain unchanged.
++export function waterRegions(meta){return meta.features.filter(f=>f.type==='water_hazard'&&f.points.length>=3)}
++export function paintWater(ctx,meta,project){
++ for(const f of waterRegions(meta)){
++  const pts=f.points.map(project),xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
++  if(w<=0||h<=0)continue;
++  ctx.save();ctx.beginPath();pts.forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.clip();
++  const g=ctx.createLinearGradient(x,y,x+w,y+h);g.addColorStop(0,'#5c9ebc');g.addColorStop(.42,'#327a9e');g.addColorStop(1,'#246485');ctx.fillStyle=g;ctx.fillRect(x,y,w,h);
++  ctx.strokeStyle='rgba(190,225,238,.29)';ctx.lineWidth=Math.max(.35,Math.min(1.3,h/45));
++  for(let i=1;i<10;i++){const yy=y+i*h/10;ctx.beginPath();ctx.moveTo(x,yy);ctx.lineTo(x+w,yy+w*.017);ctx.stroke()}
++  ctx.restore();
++ }
++}
+--- a/dist/weather.mjs
++++ b/dist/weather.mjs
+@@ -1,5 +1,5 @@
+ // Public course point only: no device location is transmitted. NWS defines forecast on ~2.5 km grids.
+-import {inverse} from './engine.mjs?v=field-12';
++import {inverse} from './engine.mjs?v=field-13';
+ const compass=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+ export const directionDegrees=d=>{const i=compass.indexOf(String(d).trim().toUpperCase());return i<0?null:i*22.5};
+ export const compassName=d=>Number.isFinite(d)?compass[Math.round(d/22.5)%16]:'unknown';
+--- a/dist/worker.mjs
++++ b/dist/worker.mjs
+@@ -1,6 +1,6 @@
+-import * as E from './engine.mjs?v=field-12';
++import * as E from './engine.mjs?v=field-13';
+ import * as G from './grid.mjs';
+-import {decide} from './decision.mjs?v=field-12';
++import {decide} from './decision.mjs?v=field-13';
+ let course,manifest,grids=new Map();
+ const get=async(p,bin=false)=>{const r=await fetch(p);if(!r.ok)throw Error('Could not load '+p);return bin?r.arrayBuffer():r.json();};
+ const init=async()=>{if(course)return;const [m,g,s,n]=await Promise.all([get('data/course.json'),get('data/ground.u16',true),get('data/surface.u16',true),get('data/grid18/grid-manifest.json')]);course=E.makeCourse(m,new Uint16Array(g),new Uint16Array(s));manifest=n.holes;};
